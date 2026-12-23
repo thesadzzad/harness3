@@ -1,0 +1,34 @@
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+
+# Local AI coding assistant configuration and state
+.claude/
+.opencode/
+.cursor/
+.windsurf/
+.codex/
+.gemini/
+.antigravity/
+.kilo/
+.kimi/
+.roo/
+.cline/
+.continue/
+.trae/
