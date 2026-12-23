@@ -29,6 +29,7 @@
 - Use clear Conventional Commit subjects, such as `feat: add account settings`, `fix: handle empty input`, or `docs: clarify setup`.
 - Before committing, run the relevant project checks and review `git diff` for unintended changes.
 - Stage only intended files; inspect `git diff --cached` before committing.
+- Push task branches for review; do not push directly to `main` unless the user explicitly requests it.
 - Do not commit secrets, local environment files, dependency caches, build output, or machine-specific AI-tool state.
 - Track generated files only when they are intentionally part of the project's source of truth.
 - Avoid unrelated binary files and whitespace-only changes.

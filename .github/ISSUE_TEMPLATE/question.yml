@@ -1,0 +1,11 @@
+name: Question
+description: Ask a question about the project.
+title: "question: "
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to know?
+      description: Include what you have already checked, if relevant.
+    validations:
+      required: true
