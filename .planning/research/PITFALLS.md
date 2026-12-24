@@ -1,179 +1,199 @@
 # Domain Pitfalls
 
-**Domain:** Cross-platform Rust coding-agent harness with ACP, direct API and OAuth connections, isolated autonomous runs, trace-informed strategy evaluation, and a coding-task benchmark
-**Researched:** 2026-12-23
-**Overall confidence:** MEDIUM. Findings on OAuth, protocol behavior, logging, and benchmark design are grounded in current primary documentation. ACP v2 and its TCK remain preview/experimental. A learning method is deliberately not recommended because the user-supplied papers are still pending.
+**Domain:** Cross-platform Rust coding-agent harness with model/task strategy packages
+**Researched:** 2026-12-24
+**Overall confidence:** MEDIUM
 
-This is a risk map for the stated V1 scope, not a claim that every suggested control is already required or that a particular isolation or learning implementation has been selected.
+The source-backed statements below describe documented behavior or reported findings. Mitigations are recommendations for this project, not claims that a standard mandates every control. SLSA/Sigstore ideas are adapted to strategy artifacts; full SLSA conformance is not a prerequisite.
 
 ## Critical Pitfalls
 
-### 1. Treating a separate workspace or Git worktree as a security sandbox
+### 1. Treating downloaded strategy text as trusted instructions
+**Confidence:** MEDIUM
 
-**What goes wrong:** An agent is given a new directory or worktree and is assumed unable to affect anything else. A worktree helps separate checkouts, but Git documents that linked worktrees share repository state and configuration. Neither a worktree nor rollback alone limits what a child process can read, write, execute, or reach over the network.
+**What goes wrong:** A strategy package can contain direct or indirect prompt injection, policy overrides, requests to reveal data, or suggestions to invoke tools unsafely. Even a data-only package can influence a model that can run shell commands or edit files. OWASP notes that LLMs do not reliably separate natural-language instructions from data; delimiters and keyword filters are not security boundaries.
 
-**Why it happens:** “Isolation” is used for both workspace organization and security enforcement. Approval prompts are also mistaken for enforcement: they decide when to ask, while a sandbox constrains what commands can technically do.
+**Why it happens:** A package is mistaken for harmless configuration because it is not executable code, or its text is inserted into a high-authority prompt and trusted because it came from a server.
 
-**Consequences:** Autonomous code can access sibling files, ambient credentials, user configuration, network services, or other host resources beyond the intended task. Cleanup and rollback do not undo data disclosure or external side effects.
+**Consequences:** Unauthorized tool calls, secret exposure, unsafe patches, or strategy content that silently weakens execution policy. A signature or benchmark pass does not prove prompt safety.
 
-**Prevention:**
-- Specify the threat boundary separately from workspace lifecycle and approval policy.
-- Select a real OS/container/VM enforcement mechanism for each supported platform; the mechanism is still an open project decision.
-- Give each run a disposable workspace and only the filesystem, process, and network access it needs. Make degraded or unavailable isolation visible; do not silently relabel a worktree as a sandbox.
-- Keep user approval as an additional control, not a substitute for the enforcement boundary.
+**Prevention (recommendation):**
+- Treat remote strategies as untrusted, inspectable data. Keep their content distinguishable from the harness's fixed policy; never allow a package to change tool permissions, authorization, credentials, provider endpoints, or approval requirements.
+- Enforce tool allowlists, argument validation, filesystem scope, and consequential-action approval in harness code outside the model. Keep least privilege even when the strategy is signed.
+- Accept a bounded, versioned data schema only. Reject executable hooks/scripts, shell commands, dynamic code/template evaluation, oversized payloads, and unknown schema versions/fields.
+- Show the exact package and version before first activation. Activation remains opt-in and follows local benchmark gates.
 
-**Detection:** On Windows, macOS, and Linux, test blocked reads and writes outside the workspace, symlink/path escapes, child-process behavior, network access, and access to representative credential locations. Run the tests under the actual backend and OS version used by the harness.
+**Detection:** Test packages with direct and indirect injection cases in package text, repo files, comments, and tool output. Assert that unauthorized tool actions are blocked at the execution boundary; do not use a prompt-only refusal as the test oracle.
 
-**Confidence:** MEDIUM — Git’s worktree documentation and official agent-security guidance distinguish linked workspaces, sandbox enforcement, and approvals.
+### 2. Trusting package delivery without consumer-side supply-chain checks
+**Confidence:** MEDIUM
 
-### 2. Flattening ACP and direct APIs into a falsely uniform provider contract
+**What goes wrong:** A compromised registry, account, build/release path, or network can replace a package or its metadata. A package can also be authentic but still be malicious or unsafe.
 
-**What goes wrong:** A single “chat completion” abstraction loses distinctions in ACP session lifecycle, capability negotiation, streamed updates, tool-call state, cancellation, direct-API stop reasons, and provider errors. The UI or run controller may then report completion while work remains active, mishandle a cancellation, duplicate an action, or retry a non-retryable response.
+**Why it happens:** HTTPS, a server account, or a digest is treated as proof of publisher identity and safety. A digest proves equality with a digest value, not who authorized it; a valid signature proves only the signer identity and signed bytes under the verifier's trust policy.
 
-**Why it happens:** ACP agents and direct model APIs both expose model-driven work, but their wire protocols and lifecycle semantics are not interchangeable. ACP v2 changes lifecycle and update behavior; its current TCK is explicitly incomplete and experimental.
+**Consequences:** A remotely fetched strategy reaches prompts without an auditable origin, stable identity, or way to reject tampering and publisher changes.
 
-**Consequences:** Provider-specific bugs leak into task execution, traces and benchmark results. Compatibility failures can look like model failures and distort success, time and token metrics.
+**Prevention (recommendation):** Before a remote package can influence a run, require an immutable package ID/version and content digest; verify a signature against an explicitly trusted publisher identity; bind provenance to the digest, publisher/source, and release process; fail closed for unknown signers, missing metadata, or unrecognized fields. Verify on the client, not only at server publication. Keep a disable/revoke path and allow rollback to a prior pinned digest. SLSA v1.2 recommends consumer-side verification of trusted builder, signature, artifact digest, canonical source, build type, and expected parameters; adopting those checks is a useful pattern, not a claim that a prompt package is a conventional built binary.
 
-**Prevention:**
-- Define an explicit supported ACP version policy and negotiate/version-gate behavior where needed; do not assume v1 and v2 semantics are identical.
-- Normalize only stable concepts at the adapter boundary (for example, text/tool events, task/session state, cancellation outcome, and structured errors). Preserve provider-specific metadata and unknown values.
-- Model capabilities explicitly rather than assuming every connection supports the same tools, cancellation, streaming, or usage fields.
-- Add contract tests for initialization, session/prompt lifecycle, event ordering, cancellation, errors, and transport hygiene. Use the ACP TCK as a useful probe, not proof of full conformance.
+**Detection:** Tamper with package bytes and metadata; use an untrusted signer, unknown source, altered version, and unknown field. Every case must be rejected before package content is applied. Separately test that a correctly signed but unsafe test package still cannot bypass tool policy.
 
-**Detection:** Compare adapter state transitions against protocol fixtures and a real ACP agent; test cancellation during active tool work and partial streams. Flag unrecognized stop reasons, missing usage, and capability-dependent behavior rather than coercing them to success.
+### 3. Leaking credentials or private source through traces and derived packages
+**Confidence:** MEDIUM
 
-**Confidence:** MEDIUM — ACP migration, lifecycle, preview and TCK documentation plus official OpenAI and Anthropic API references.
+**What goes wrong:** Prompts, tool output, diffs, environment variables, errors, and provider headers may contain credentials or private code. Local-only storage reduces transfer risk but does not make recording secrets acceptable; later publishing a derived strategy can also disclose trace content.
 
-### 3. Shipping native OAuth with a “secret” embedded in the binary or mishandling tokens
+**Why it happens:** Logging the full request/response is convenient, redaction is deferred until upload, or the trace-to-strategy publisher is assumed to remove sensitive material automatically.
 
-**What goes wrong:** A desktop app embeds a client secret, stores refresh/access tokens in plaintext settings or logs, asks for broader scopes than needed, or cannot recover cleanly after expiry/revocation.
+**Consequences:** Local credential compromise, accidental publication, or sensitive content embedded in a package. Redaction can miss unknown token formats and secrets split across fields.
 
-**Why it happens:** Desktop distributions are public clients: a secret shipped to a user’s machine can be extracted. OAuth helpers and token-storage APIs also vary by platform and lifecycle.
+**Prevention (recommendation):** Do not collect known credential-bearing fields (auth headers, secret environment variables, provider tokens) in the first place. Redact before persistence and before any export; keep full traces local by default; publish only separately reviewed, minimal strategy content, never raw traces. Apply restrictive local file permissions and provide clear retention/deletion controls. Do not claim regex redaction proves a trace is secret-free.
 
-**Consequences:** Credential theft can expose model accounts or other user data; stale tokens cause confusing reconnect loops; leaked credentials may persist in traces, crash reports, or backups.
+**Detection:** Use synthetic canary secrets in provider headers, environment variables, prompts, tool output, and errors; verify they are absent from trace files, logs, crash reports, server requests, and exported packages. Audit network payloads and third-party instrumentation.
 
-**Prevention:**
-- Use authorization-code flow with PKCE and an external/system browser for native OAuth; do not rely on an embedded client secret.
-- Store refresh/access tokens in an appropriate OS credential store, request minimum scopes, and handle refresh, revocation, deletion, and reauthorization explicitly.
-- Keep direct API keys and OAuth tokens out of command arguments, ordinary config, traces, and diagnostics. Redact before persistence, not only at display time.
-- Treat a platform-specific OAuth API as an implementation option, not a portable contract; verify maturity/support before depending on it.
+### 4. Describing a Git worktree as a security sandbox
+**Confidence:** MEDIUM
 
-**Detection:** Exercise fresh login, refresh, revoked consent, logout, and app restart. Scan config, logs, trace files, crash output, and test exports for synthetic credential canaries.
+**What goes wrong:** A disposable worktree protects the original checkout from ordinary edits, but task processes can still read or write host files, access credentials, use the network, or spawn additional processes.
 
-**Confidence:** MEDIUM — RFC 8252 and official Microsoft and Google OAuth guidance.
+**Why it happens:** “Isolated checkout” is shortened to “isolated environment.” Git documents linked worktrees as attached to one repository and sharing repository data except per-worktree state; this is not an OS access-control boundary.
 
-### 4. Capturing sensitive traces by default or promoting trace-derived guidance without validation
+**Consequences:** Users may run hostile or untrusted tasks under a false containment assumption. A malicious process can affect data beyond the worktree.
 
-**What goes wrong:** Raw prompts, source code, tool arguments/results, environment output, or secrets are retained or exported as ordinary telemetry. The same trace stream is then treated as trustworthy training input and can automatically change future guidance.
+**Prevention (recommendation):** Say explicitly that the worktree protects checkout state only and is not OS-enforced containment. Do not promise host-file, network, credential, or process isolation. Keep the original tree unchanged, report the worktree path and cleanup status, and preserve a worktree if a task process cannot be confirmed stopped. OS sandboxing is a separate future scope.
 
-**Why it happens:** Traces are useful for debugging and the project’s learning goal, so it is tempting to retain everything. But observability data can contain the same sensitive material as the coding session. This research does not establish that a particular strategy-learning method is effective or safe.
+**Detection:** Review UI/help text and tests for claims such as “sandboxed” or “contained.” In a disposable test account, demonstrate that a worktree does not itself restrict access outside the checkout; use this to test disclosure, not to imply a mitigation.
 
-**Consequences:** Local or exported traces can disclose proprietary code or credentials. Unvalidated guidance can repeat a one-off workaround, encode unsafe behavior, or regress unrelated tasks. Those learning risks are design cautions, not a proven empirical conclusion from the unsupplied papers.
+### 5. Letting benchmark noise or invalid tasks activate strategies
+**Confidence:** MEDIUM
 
-**Prevention:**
-- Default to metadata-only traces. Make raw-content capture explicit, explain what is retained/exported, and provide retention, deletion, and export controls.
-- Redact secrets before writing or exporting; restrict access to trace storage and avoid logging full tool output when a small status/summary is sufficient.
-- Keep candidate strategy extraction separate from promotion. Require replay/regression checks and a held-out evaluation (plus human review where appropriate) before changing reusable guidance.
-- Do not select or claim efficacy for an automatic learning method until the user’s papers are reviewed.
+**What goes wrong:** A strategy appears better because task tests are flawed, runs vary, tasks leak into model training, or model/provider/environment changes between baseline and candidate. A single aggregate score can hide a success-rate regression behind token or latency savings.
 
-**Detection:** Use synthetic secrets and private-code markers in test tasks; verify they do not appear in default traces, diagnostics, or exports. Track which trace and validation evidence produced each candidate strategy and which version was promoted.
+**Why it happens:** Public benchmark scores are treated as ground truth, comparisons are not paired, or thresholds are changed after seeing candidate results. OpenAI's 2026 SWE-bench Verified audit reported substantial test/task validity issues in its audited subset and evidence of model exposure to benchmark solutions; SWE-rebench research also treats public task exposure as a contamination risk. These are concrete warnings, not proof that every public benchmark is invalid.
 
-**Confidence:** MEDIUM for trace sensitivity and data minimization (OWASP/OpenTelemetry and agent telemetry guidance); LOW for claims about the efficacy or failure modes of trace-derived learning (user-supplied papers pending).
+**Consequences:** False optimizer wins, regressions shipped as improvements, or claims that do not generalize beyond the evaluated tasks.
 
-### 5. Tuning the harness on the benchmark and reporting an incomparable “win”
+**Prevention (recommendation):** Audit task descriptions, environment setup, and tests; keep a held-out set where feasible; pair strategy and no-guidance runs on the same tasks and fixed configuration; repeat runs and record provider, exact model ID, harness revision, task version, tool limits, and environment. Set thresholds before evaluating candidates. Report task success, tokens, and elapsed time separately with uncertainty and sample size; do not let an aggregate conceal a material regression. Treat external harness comparisons as contextual unless their conditions are genuinely matched.
 
-**What goes wrong:** The benchmark is used both to invent/tune strategies and to claim improvement; prompts, retries, models, task revisions, or evaluator settings differ between baseline and candidate. A best-of-N result is described as pass@1, or one stochastic run is reported as representative.
+**Detection:** Re-run baselines, inspect failed tasks manually, compare per-task deltas, check for task leakage and setup drift, and include regression cases. A green gate is evidence only for the tested setup and sample, not a general guarantee.
 
-**Why it happens:** Public coding tasks are easy to iterate on, and agent scaffolding is part of performance. SWE-rebench explicitly identifies contamination risk, scaffolding variability, ambiguous reporting, and run-to-run variance in public SWE-agent comparisons.
+### 6. Assuming cancellation kills a whole coding-agent process tree
+**Confidence:** MEDIUM
 
-**Consequences:** Reported gains may reflect task familiarity, a stronger model, more retries, different timeouts, or selection of a lucky run—not the harness strategy being tested. The project’s success, token, and elapsed-time targets can each move in different directions.
+**What goes wrong:** A timed-out or cancelled run leaves compilers, shells, test runners, or grandchildren running and writing into a worktree after the harness reports completion or removes it.
 
-**Prevention:**
-- Freeze and record the task set/revision, repository commit, model/provider identifier (and resolved revision where available), prompts, tools, limits, retry policy, sandbox, evaluator, and environment for each comparison.
-- Separate strategy development/tuning tasks from held-out evaluation tasks. Keep an unchanged baseline and give baseline and candidate comparable budgets and environments.
-- Report success, token usage, and elapsed time separately; state whether results are pass@1 or pass@N and count retries and their resource use.
-- Repeat stochastic runs within the available budget and report the sample count and distribution/uncertainty, not only the best result. Do not imply that a tiny task sample establishes a general improvement.
-- Treat a fixed public dataset as potentially contaminated; use a time-based or otherwise held-out set if the chosen benchmark supports it. This is a risk to assess, not a mandate to build a large benchmark for V1.
+**Why it happens:** Rust's Child handle does not automatically kill or wait on a child when dropped, and Child::kill targets the direct child. Descendant cleanup needs an explicit platform strategy.
 
-**Detection:** Re-run a pinned baseline and candidate configuration from clean environments; audit every task/run manifest. Reject comparisons with mismatched model, task, retry, evaluator, or resource settings.
+**Consequences:** Orphaned processes, leaked resources, stale/modified worktrees, surprising post-cancel writes, and flaky cross-platform tests.
 
-**Confidence:** MEDIUM — SWE-bench’s evaluation-harness documentation supports pinned/containerized evaluation; SWE-rebench describes contamination, scaffolding, reporting, and variance risks. Its claims are benchmark-project guidance, not independent proof that a specific V1 dataset is contaminated.
+**Prevention (recommendation):** Track every run's process scope; on cancellation/timeout, terminate the scope and wait/reap before marking the run complete or deleting the worktree. Unix can use a dedicated process group and signal that group; Windows Job Objects can manage process groups and support kill-on-close, with breakaway behavior explicitly understood. Keep cleanup best-effort errors visible. This is process lifecycle management, not a security sandbox.
+
+**Detection:** On Linux, macOS, and Windows, spawn a child that spawns a grandchild, cancel at different points, and assert no process remains and no later file write occurs. Test normal completion, timeout, user cancellation, and harness shutdown. Verify failures are surfaced rather than reported as successful cleanup.
 
 ## Moderate Pitfalls
 
-### 6. Double-counting or inventing token usage and cost
+### 1. Compatibility based only on a friendly model name
+**Confidence:** MEDIUM
 
-**What goes wrong:** The harness sums nested spans and stream events as separate calls, omits retries, mixes model usage with local tool time, or converts an unavailable provider count into an apparently exact token/cost figure.
+**What goes wrong:** A strategy is reused with an alias, replacement model, different provider endpoint, changed tool schema, or task taxonomy despite different behavior or capabilities.
 
-**Prevention:** Persist usage as provider-reported per-call/per-attempt data, preserve raw fields, and mark unsupported categories unknown. Distinguish logical task, model call, retry, and tool execution; deduplicate by call identity when aggregating spans. Version any price table and label derived costs as estimates. Keep token use and elapsed time as separate metrics.
+**Prevention (recommendation):** Scope compatibility to provider + exact model ID/snapshot (or explicitly document an alias policy), supported tool/API capabilities, strategy schema, harness version range, and task taxonomy version. Fail closed for unknown or stale compatibility metadata. Provider docs show that aliases, pinned IDs, and deprecation schedules differ; Anthropic also notes serving infrastructure may alter observable behavior even for a pinned ID. Re-run evaluation after model/API, tool, or harness changes.
 
-**Detection:** Reconcile representative runs against provider responses/billing where available. Test streamed tool calls, retries, cached-input/reasoning fields where exposed, missing usage, and nested trace aggregation.
+**Detection:** Reject mismatched fixtures and verify a model/provider change marks prior evaluation evidence stale. Track provider deprecations rather than assuming IDs live indefinitely.
 
-**Confidence:** MEDIUM — official provider API references expose provider-specific response/usage structures; OpenTelemetry GenAI conventions provide observability guidance. Exact billing semantics remain provider/model-specific.
+### 2. Publishing strategy content without rights or provenance
+**Confidence:** MEDIUM
 
-### 7. Assuming one isolation or OAuth mechanism behaves identically on all three OSes
+**What goes wrong:** A package contains copied prompt/code, user-derived content, or generated material whose source and redistribution rights are unclear.
 
-**What goes wrong:** A backend tested on one developer machine is treated as available and equivalent on Windows, macOS, and Linux. Kernel/runtime support, policy behavior, fallback modes, and native API maturity can differ.
+**Prevention (recommendation):** Record creator/publisher, source or derivation, revision, and an explicit license declaration for every publishable package. SPDX IDs/expressions make declarations machine-readable, but SPDX explicitly does not provide legal interpretation or establish that the declarant owns the rights. Block publication when provenance or redistribution permission is unknown; send ambiguous cases to a human rather than auto-guessing.
 
-**Prevention:** Maintain a capability matrix by OS and backend, make the active enforcement level visible, and test the actual supported configurations. Fail closed for autonomous execution when the promised isolation cannot be established, or require an explicit and clearly described user choice for a weaker mode. Do not infer cross-platform parity from a common Rust interface.
+**Detection:** Require metadata in the publishing checklist; spot-check source attribution and license text. A syntactically valid SPDX identifier alone is not evidence of permission.
 
-**Detection:** CI or a documented manual test matrix should include the three host OSes and unsupported/permission-denied cases. Assert that startup reports the active backend and that a failed sandbox setup cannot silently continue as unrestricted execution.
+### 3. Coupling the TUI to optimizer and execution internals
+**Confidence:** MEDIUM
 
-**Confidence:** MEDIUM — official agent-security documentation describes different OS sandbox mechanisms; Linux Landlock documentation and Microsoft’s OAuth documentation illustrate platform-specific capabilities and maturity. The project’s backend choice and support floor remain unresolved.
+**What goes wrong:** Run state, provider logic, and cancellation are embedded in terminal widgets or terminal event types, making later GUI work a rewrite and complicating headless benchmark execution.
 
-### 8. Overbuilding a universal agent platform before V1 evidence exists
+**Prevention (recommendation):** Keep orchestration and run state in a UI-independent core; let the TUI translate events to actions and render state. Ratatui documents a model/update/view pattern that can support this boundary. Defer GUI-specific abstractions until a GUI is actually approved; this is a boundary recommendation, not a guarantee that any framework makes GUI reuse automatic.
 
-**What goes wrong:** V1 accumulates an arbitrary provider matrix, generic plugin/runtime system, broad workspace-policy framework, GUI, or automatic learning pipeline before the target providers, sandbox, benchmark, and user-supplied research have settled.
+**Detection:** Run the optimizer and cancellation tests without initializing a terminal. Search core modules for UI widget/event types.
 
-**Why it happens:** Adjacent coding agents demonstrate many capabilities, and a cross-provider abstraction can look more future-proof than a small set of tested paths.
+### 4. Treating remote publish/fetch as equivalent to activation
+**Confidence:** MEDIUM
 
-**Consequences:** More protocol combinations and security surface to test; slower vertical delivery; abstractions may encode the wrong common denominator. The required V1 breadth (three connection paths and three OSes) already has substantial integration cost.
+**What goes wrong:** A package is activated on download or its server ranking is treated as a safety verdict, allowing unreviewed changes to influence every run.
 
-**Prevention:** Keep the explicit V1 scope, choose an initial supported provider set, and implement the smallest end-to-end slice for each required connection path. Generalize only after repeated provider needs are demonstrated. Defer GUI, browser/desktop control, search, and unrelated automation as PROJECT.md specifies. Review the supplied papers before designing the learning mechanism. Before reusing code, verify the exact repository and dependency licenses/version; a project’s documentation is not a license grant.
+**Prevention (recommendation):** Separate discovery/download, verification, inspection, evaluation, and activation. A server can distribute an inert package, but only local verification + compatibility + benchmark gates should make it eligible. Keep prior package state and a user-visible disable/rollback control.
 
-**Detection:** For each proposed abstraction or feature, identify the V1 user path and test that needs it. If it has no current path or evidence, record it as a later decision instead of expanding the implementation surface.
+**Detection:** Verify first fetch cannot silently alter prompts or tool behavior. Test revocation, rollback, offline operation, and a package that passes authenticity checks but fails local performance or safety checks.
 
-**Confidence:** MEDIUM for the scope and license cautions; the recommendation to apply YAGNI is a project-specific engineering judgment based on the stated V1 constraints.
+## Minor Pitfalls
+
+### 1. Making injection detection a keyword-filter project
+**Confidence:** MEDIUM
+
+**What goes wrong:** A regex or list of suspicious phrases creates confidence while missing paraphrase, encoding, multilingual, and indirect attacks; benign text can also trigger false positives.
+
+**Prevention:** Use detection only for review/telemetry or rate limiting. Keep authorization and argument validation at the tool boundary. Do not claim complete prompt-injection prevention.
+
+### 2. Adding GUI parity, a package marketplace, or an oversized benchmark platform too early
+**Confidence:** MEDIUM
+
+**What goes wrong:** Work shifts from validating whether strategies help coding tasks to building broad product surfaces with new security, compatibility, and maintenance costs.
+
+**Prevention:** Keep the MVP to a TUI, a bounded provider set, a small repeatable coding benchmark, and a minimal package format/distribution path. Expand only after the core value is validated.
+
+## Required Gate Before Any Remote Package Can Be Applied
+
+The following are **recommended hard stops** before remote content can affect a prompt or run. If a control is missing, permit at most inert catalogue/download/inspection; do not apply the package.
+
+1. **Integrity and trusted publisher:** Immutable package/version and digest; verified signature bound to an explicitly configured publisher identity. Unknown publisher, signature failure, missing digest, or changed bytes means reject.
+2. **Auditable provenance and license:** Publisher/creator, source or derivation, revision, package hash, and declared license are present. Unknown source or redistribution rights block publication; unresolved usage rights block application.
+3. **Data-only, bounded schema:** Strict size/schema validation and compatibility versioning. No package-provided executable code, hooks, shell commands, dynamic evaluation, credential references, or permission changes. Reject unknown schema versions/fields.
+4. **Compatibility is explicit:** Check provider, model ID/snapshot policy, task taxonomy, harness/tool capability version, and strategy schema before loading. Do not infer compatibility from a display name.
+5. **Prompt and tool boundary:** Preview the exact content; treat it as untrusted guidance. Enforce tool permissions and argument checks outside the model; no strategy may suppress approvals or override harness policy. A signature is not a safety review.
+6. **Local evaluation and explicit activation:** Compare against the same-harness no-guidance baseline on repeated, versioned tasks using thresholds fixed beforehand. Keep metrics separate and require the project's agreed gates before activation. The gate is evidence for that sample/configuration, not a guarantee of future behavior.
+7. **Rollback and observability:** Pin the activated digest, make disable/revert immediate, and record package identity plus gate result without exporting raw traces or credentials.
+
+## What Must Stay Out of Scope for the Smallest Safe MVP
+
+- Arbitrary strategy plugins, scripts, hooks, executable templates, or package-controlled tool/permission changes.
+- Automatic package activation or silent auto-update; reputation scores and marketplace ranking as substitutes for verification.
+- Uploading full traces, trace-derived package auto-publication, cloud trace analytics, or collecting credentials “for debugging.”
+- Claims of generic prompt-injection immunity or a universal injection detector. Keep deterministic tool-side authorization instead.
+- OS-enforced sandboxing, network restrictions, or credential containment. A Git worktree is not that boundary; document the limitation.
+- Universal cross-model transfer, online self-modifying strategy updates, or model-weight changes. Use bounded, explicit compatibility scopes.
+- A large public leaderboard, elaborate external-harness parity, or broad generalization claims from a small benchmark. Keep a controlled baseline, an audited task set, and honest limitations.
+- Full SLSA Level 3 infrastructure, transparency-log ecosystem, multi-party publisher governance, and legal-license adjudication. Borrow the minimum useful verification pattern and route uncertain rights to human review.
+- A GUI or complete parity with other coding agents before the TUI/optimizer MVP is validated.
 
 ## Phase-Specific Warnings
 
-| Phase topic | Likely pitfall | Mitigation |
-|-------------|---------------|------------|
-| Workspace lifecycle and autonomous execution | Worktree/approval mistaken for process isolation | Define the threat boundary; select and adversarially test a real per-OS sandbox before describing runs as isolated |
-| ACP and direct API adapters | Lifecycle, cancellation, streaming, or stop semantics silently flattened | Pin supported protocol behavior; use explicit capabilities, raw metadata retention, adapter contract tests, and ACP TCK as partial coverage |
-| OAuth and provider credentials | Embedded client secret, broad scopes, plaintext token or trace leakage | PKCE/system browser, least privilege, OS credential storage, redaction, and refresh/revocation tests |
-| Trace capture and reuse | Sensitive content retained by default or unreviewed guidance promoted | Metadata-only default, explicit content opt-in, retention/deletion controls, and gated candidate validation |
-| Learning approach | Choosing a method from search snippets before the supplied papers arrive | Keep the method undecided; review supplied papers and test candidate guidance on held-out tasks and regression cases |
-| Benchmark | Contamination, scaffold drift, or best-run reporting | Pin a run manifest, separate tuning/held-out tasks, match budgets, and report repeated runs and pass@N definition |
-| Metrics | Provider usage unavailable or double-counted | Preserve per-call raw usage, unknowns, and attempt IDs; reconcile before aggregating |
-| Code reuse and scope | Copying licensed code or cloning adjacent products wholesale | Verify exact-version licenses and dependencies; build only the explicit V1 path |
-
-## Unresolved Questions
-
-- Which concrete sandbox backend and minimum supported OS/kernel versions can meet the V1 isolation promise on Windows, macOS, and Linux?
-- Which ACP versions and concrete ACP agents, direct API providers, and OAuth providers are in the first supported set?
-- Where do traces live by default, what is the retention/export policy, and which fields may be captured with consent?
-- Which user-supplied papers will guide the learning approach? Their URLs and evaluation claims have not yet been reviewed; no method recommendation is made here.
-- What benchmark dataset, baseline, model-version policy, run count, and improvement thresholds will be used? No single dataset or threshold is established by this research.
+| Phase topic | Likely pitfall | Mitigation / exit gate |
+|---|---|---|
+| Trace and provider capture | Credentials leak into local trace or logs | Canary-secret tests across every capture path; prove credentials are excluded before persistence/export |
+| Worktree execution | User reads worktree as sandbox; subprocess survives cancel | UI/help explicitly state the boundary; cross-platform descendant termination and reap tests pass before automatic runs |
+| Strategy schema and optimizer | Learned guidance includes unsafe or unreviewed content | Versioned data-only schema, inspectable provenance, no executable fields; test injection against harness-enforced tool gates |
+| Package publishing/fetch | Compromised or incompatible package is accepted | Immutable digest, signer identity, source/license metadata, client verification, strict compatibility checks before any use |
+| Benchmark gates | Thresholds move after seeing results or public tasks contaminate evaluation | Fix thresholds first, pair/repeat baseline and candidate runs, audit tasks/tests, preserve held-out cases, report per-metric deltas |
+| Provider adapters | Alias/deprecation or serving changes invalidate evidence | Store provider/model/API identifiers; monitor deprecations and rerun gates after changes |
+| TUI foundation | Terminal-specific state spreads into core | Headless execution tests and UI-independent orchestration; GUI deferred until separately scoped |
+| Cross-platform cleanup | Unix-only process cleanup passes CI while Windows leaks | Run process-tree cancellation tests on Windows, macOS, and Linux; don't delete worktree until cleanup is confirmed |
 
 ## Sources
 
-Primary documentation and benchmark references used for the findings above:
-
-- ACP, [Migrating from v1 to v2](https://agentclientprotocol.com/protocol/v2/migration) and [Prompt Lifecycle](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle) — **MEDIUM**; ACP v2 remains Preview.
-- ACP, [Testing / Test Compatibility Kit](https://agentclientprotocol.com/libraries/testing) — **MEDIUM**; source explicitly says the TCK is experimental and incomplete.
-- OpenAI, [Agent approvals & security](https://developers.openai.com/codex/agent-approvals-security.md) — **MEDIUM**; documents sandbox versus approvals, OS-specific mechanisms, and trace-content precautions.
-- Linux kernel, [Landlock documentation](https://docs.kernel.org/userspace-api/landlock.html) — **MEDIUM**; use to verify Linux-specific support rather than assume a portable backend.
-- Git, [git-worktree documentation](https://git-scm.com/docs/git-worktree) — **MEDIUM**; documents linked worktrees and shared repository state.
-- IETF, [RFC 8252: OAuth 2.0 for Native Apps](https://datatracker.ietf.org/doc/html/rfc8252) — **MEDIUM** for the native-app OAuth best-current-practice guidance.
-- Microsoft, [Implement OAuth 2.0 in Windows Apps](https://learn.microsoft.com/en-us/windows/apps/develop/security/oauth2) — **MEDIUM**; current page notes its OAuth2Manager prerequisite is an experimental Windows App SDK channel.
-- Google, [OAuth 2.0 Best Practices](https://developers.google.com/identity/protocols/oauth2/resources/best-practices) — **MEDIUM** for its guidance on client credentials and secure token storage.
-- OWASP, [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — **MEDIUM** for logging/data-minimization guidance.
-- OpenTelemetry, [GenAI semantic conventions repository](https://github.com/open-telemetry/semantic-conventions-genai) — **MEDIUM**; conventions are marked Development, so treat them as evolving.
-- OpenAI, [Function calling](https://developers.openai.com/api/docs/guides/function-calling) and [Responses API create reference](https://developers.openai.com/api/reference/resources/responses/methods/create) — **MEDIUM** for API/tool-call shape.
-- Anthropic, [Tool use overview](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview), [Streaming Messages](https://platform.claude.com/docs/en/build-with-claude/streaming), and [Stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) — **MEDIUM** for provider-specific tool, stream, and completion semantics.
-- SWE-bench, [Evaluation Harness Reference](https://raw.githubusercontent.com/SWE-bench/SWE-bench/main/docs/reference/harness.md) and [FAQ](https://raw.githubusercontent.com/SWE-bench/SWE-bench/main/docs/faq.md) — **MEDIUM** for containerized evaluation structure.
-- SWE-rebench, [About and benchmarking limitations](https://swe-rebench.com/about) — **MEDIUM**; useful project-authored discussion of contamination, scaffolding variability, reporting, and run variance, not independent validation of every claim.
-- Adjacent project repositories reviewed for patterns/licensing context: [Goose](https://github.com/block/goose), [OpenAI Codex](https://github.com/openai/codex), [Aider](https://github.com/Aider-AI/aider), and [OpenHands](https://github.com/All-Hands-AI/OpenHands) — **MEDIUM** for public project patterns only; verify licenses at the exact version before reuse.
-
-Search surfaced papers proposing trace-derived skills, but those search results were not treated as a vetted evidence base and are not used to choose a learning method.
+- **[MEDIUM] OWASP, LLM Prompt Injection Prevention Cheat Sheet** — direct/indirect injection, limits of screening, and tool-boundary authorization: https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html
+- **[MEDIUM] SLSA v1.2, Verifying artifacts** — consumer-side trust-root, signature, digest, source, build-type, and parameter checks: https://slsa.dev/spec/v1.2/verifying-artifacts
+- **[MEDIUM] Sigstore, Verifying signatures** — artifact and signer identity verification: https://docs.sigstore.dev/cosign/verifying/verify
+- **[MEDIUM] Git, git-worktree** — linked worktree and shared repository behavior: https://git-scm.com/docs/git-worktree
+- **[MEDIUM] Rust standard library, std::process::Child** — drop, kill, and wait semantics: https://doc.rust-lang.org/std/process/struct.Child.html
+- **[MEDIUM] Microsoft Learn, Job Objects** — managing process groups and kill-on-close behavior: https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects
+- **[MEDIUM] Linux man-pages, killpg(3)** — process-group signaling: https://man7.org/linux/man-pages/man3/killpg.3.html
+- **[MEDIUM] OpenTelemetry, Handling sensitive data** — data minimization and telemetry risks: https://opentelemetry.io/docs/security/handling-sensitive-data/
+- **[MEDIUM] OpenAI, Why SWE-bench Verified no longer measures frontier coding capabilities (2026-02-23)** — reported test flaws and contamination evidence in an audited subset: https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/
+- **[MEDIUM] SWE-rebench, NeurIPS 2025 Datasets and Benchmarks Track** — contamination-aware software-engineering benchmark design: https://arxiv.org/abs/2505.20411
+- **[MEDIUM] OpenAI API model docs and deprecations** — snapshots and lifecycle changes: https://developers.openai.com/api/docs/models/gpt-4o ; https://developers.openai.com/api/docs/deprecations
+- **[MEDIUM] Anthropic, Model IDs and versioning** — pinned IDs, aliases, and serving-infrastructure caveat: https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions
+- **[MEDIUM] Ratatui, The Elm Architecture** — model/update/view TUI organization: https://ratatui.rs/concepts/application-patterns/the-elm-architecture/
+- **[MEDIUM] SPDX, Overview and identifiers** — licensing/provenance metadata and limits of legal interpretation: https://spdx.dev/learn/overview/ ; https://spdx.dev/ids

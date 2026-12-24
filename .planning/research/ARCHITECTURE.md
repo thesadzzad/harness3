@@ -1,16 +1,16 @@
 # Architecture Research
 
-**Domain:** Rust local model-agnostic coding-agent harness (TUI, ACP and direct API connections, OAuth, isolated runs, traces, and benchmarks)
-**Researched:** 2026-12-23
-**Confidence:** MEDIUM
+**Domain:** Rust local model-agnostic coding-agent harness (TUI, ACP and direct API connections, OAuth, isolated runs, traces, benchmarks, and benchmark-gated strategy packages)
+**Researched:** 2026-12-23; optimizer sources verified and architecture updated 2026-12-24
+**Confidence:** MEDIUM (HIGH for source-verified external findings)
 
-**Confidence note:** Current official ACP, Rust SDK, provider API, Rust, and security documentation supports the protocol and boundary claims below. The architecture recommendation is medium confidence because the target providers, benchmark suite, threat model, and user-supplied learning papers are not yet known. The current official ACP Rust SDK documents stable v1 and draft v2 behind an unstable feature; verify protocol maturity again when implementation starts.
+**Confidence note:** Current official ACP, Rust SDK, provider API, Rust, security, and the three confirmed optimizer source documents support the factual claims below. The architecture **recommendation** remains medium confidence because the target providers, benchmark suite, threat model, and numeric promotion gates are not yet decided; no optimizer result is evidence for this project's performance. The learning mechanism is **undecided** pending this project's own baseline and benchmark gates. The current official ACP Rust SDK documents stable v1 and draft v2 behind an unstable feature; verify protocol maturity again when implementation starts.
 
 ## Standard Architecture
 
 ### System Overview
 
-Use one local Rust process with a TUI shell, a run coordinator, explicit backend adapters, a policy-checked workspace/tool boundary, and an append-only local trace sink. Keep benchmark orchestration outside the interactive UI, but have both invoke the same run coordinator so a benchmarked run is the same core execution path the user runs manually.
+Use one local Rust process with a TUI shell, a run coordinator, explicit backend adapters, a policy-checked workspace/tool boundary, an append-only local trace sink, and small strategy, optimizer, benchmark, and catalog boundaries. Do not build a generic plugin or evolution platform. Keep benchmark orchestration outside the interactive UI, but have both invoke the same run coordinator so a benchmarked run is the same core execution path the user runs manually.
 
 ```text
 ┌──────────────────────────────────────────────────────────────────┐
@@ -36,13 +36,19 @@ Use one local Rust process with a TUI shell, a run coordinator, explicit backend
                │
 ┌──────────────▼───────────────────────────────────────────────────┐
 │ Normalized run-event stream → trace sink + UI                    │
-│ Local run manifest / metrics; sensitive content off by default   │
+│ Full local traces / metrics; credential values excluded           │
 └──────────────────────────────────────────────────────────────────┘
 
 Credentials → Auth broker → selected adapter only
 
+Local trace/manifest evidence (explicitly selected) → Optimizer
+   → inert, versioned strategy candidate → local benchmark gate
 Benchmark controller → clean task/workspace → Run coordinator
                     → separate evaluator → result manifest/report
+
+Catalog/client ↔ small strategy server (packages only: store/publish/fetch)
+   → client verifies digest/signature/trust, license, schema, exact
+     compatibility, and local evaluation before opt-in activation
 ```
 
 The key architectural distinction is that **ACP is an agent-client protocol, not a raw model API**. ACP agents commonly run as subprocesses, own their agent/tool loop, and report session and tool-call updates to the client. For harness-owned coding tools in a direct model API, the harness sends model turns, receives structured tool requests, executes approved tools, and returns tool results. Providers may also offer hosted tools; decide explicitly whether those are in scope rather than treating them as equivalent to local workspace tools. OpenAI and Anthropic document client-executed tool loops, but use provider-specific message and event shapes. Keep these semantics separate behind a shared run-event envelope; do not force both into one falsely uniform “chat completion” interface. [ACP Overview](https://agentclientprotocol.com/protocol/v2/overview), [ACP Transports](https://agentclientprotocol.com/protocol/v2/transports), [OpenAI Function Calling](https://platform.openai.com/docs/guides/function-calling.md), [Anthropic Tool Use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works)
@@ -61,8 +67,11 @@ The v2 ACP site documentation is useful for understanding current protocol direc
 | Tool gateway | Validate tool identity and input, consult policy, collect approval when required, execute, bound output, and return a structured result. | Direct API tool calls pass through this gateway. ACP permission requests are presented through the same UI/policy vocabulary but remain requests about agent-owned execution. |
 | Workspace manager + process supervisor | Create and clean a per-run working directory; launch commands with explicit cwd/env; stream output; enforce timeouts/cancellation; record exit status. | A worktree/copy separates project files from the user's active checkout but is not a security sandbox. Make the strength of the execution boundary explicit. |
 | Trace sink | Persist sequenced, versioned run events and measurement metadata locally. | Default to metadata and summaries. Full prompts, source text, tool input/output, paths, and model responses may be sensitive; capture them only under an explicit opt-in. |
-| Guidance/strategy seam | Select and record a versioned runtime guidance profile for a model/backend/task context. | Keep the seam and provenance in V1; do not select a learning algorithm until the user's papers are supplied and reviewed. |
-| Benchmark controller/evaluator | Create clean task instances, invoke baseline/candidate runs, evaluate results, and report metrics. | Keep task reset and grading independent from the TUI and trace store. Both baseline and candidate use the same coordinator and controlled task setup. |
+| Strategy package / guidance seam | Define an inert, versioned, data-only declarative guidance package scoped to exact model/provider, task, harness tool schema, and compatibility range; carry digest, provenance, license, and optional aggregate evidence. | Snapshot the active package for each run and record its version/hash in the manifest. No package code, hooks, tool-permission changes, trace bodies, repository content, or credentials. |
+| Optimizer | Derive candidate guidance only from explicitly selected local evidence (metadata-first traces/manifests) and produce inspectable, versioned candidates. | Keep candidate generation isolated from evaluator truth: no benchmark ground truth, grading results, or held-out task answers in the generation input. The learning mechanism remains undecided pending project-specific baseline/benchmark gates; this is a boundary, not an algorithm choice. |
+| Catalog / package client | Verify fetched packages on the client (digest/signature under trust policy, declared license, schema, exact compatibility) and manage opt-in activation with pinned rollback. | Downloading or inspecting a package never alters a run. Require local matched evaluation and explicit user opt-in before activation; keep a pinned prior digest for rollback. |
+| Strategy server | Store, publish, and fetch versioned strategy packages only. | Minimal self-hostable service with no marketplace/account system, raw traces, credentials, model weights, or package execution. Server-side acceptance is not a trust or safety verdict. |
+| Benchmark controller/evaluator | Create clean task instances, invoke matched baseline/candidate runs through the same coordinator, evaluate results, and report metrics. | Keep task reset and grading independent from the TUI, trace store, and candidate generation. Declare numeric thresholds after baseline runs and before strategy evaluation; retain failed evidence for inspection. |
 
 ### Recommended Project Structure
 
@@ -82,8 +91,10 @@ src/
 ├── tools/                  # tool schemas, validation, policy, dispatch
 ├── workspace/              # run directories, process supervision, cleanup
 ├── trace/                  # versioned event schema and local writer
-├── strategy/               # guidance profile + provenance; paper-derived logic later
-└── benchmark/              # task source, clean runner, evaluator, report
+├── strategy/               # inert package schema, compatibility, provenance, lifecycle
+├── optimizer/              # local candidate generation from explicitly selected evidence
+├── benchmark/              # task source, clean runner, evaluator, report
+└── catalog/                 # package lookup, fetch, verify, opt-in activate, rollback
 ```
 
 Keep domain types independent of UI and provider SDK types. Add a crate boundary later if, for example, the run engine becomes a separately tested/reused library or a platform sandbox implementation requires a strict dependency boundary.
@@ -106,7 +117,7 @@ Keep domain types independent of UI and provider SDK types. Add a crate boundary
 
 ### 3. Versioned append-only trace events
 
-**What:** Assign each event a run ID, monotonic sequence, timestamp, schema version, and event kind. Append events in order to a per-run local file (JSONL is a suitable first format); write a small manifest with backend/model identity, guidance version, task/revision hash, run limits, and final metrics. Keep raw conversation/tool content out by default; support explicit content recording only if later learning research requires it.
+**What:** Assign each event a run ID, monotonic sequence, timestamp, schema version, and event kind. Store full run traces locally by default, exclude credential values before persistence, and write a manifest with backend/model identity, guidance version, task/revision hash, run limits, and final metrics. Keep trace bodies and repository content out of any strategy package or server request.
 
 **When to use:** Start the schema and metrics before adaptation, so baseline and candidate runs have comparable evidence.
 
@@ -137,6 +148,24 @@ The benchmark controller selects a task and immutable starting revision, then cr
 
 Record both `run_id` and a hash of task, source revision, model/agent version, prompts/guidance, tool schema, budget, and evaluator configuration. Do not reuse mutable candidate state between repetitions. SWE-bench's harness illustrates layered instance/environment setup and separate patch/testing/grading/reporting; its documentation also warns that its result cache keys by run and instance ID, not prediction diff, so a new candidate needs a new run identity. Do not inherit its Docker requirement or cache design blindly. [SWE-bench Harness Reference](https://www.swebench.com/SWE-bench/reference/harness/)
 
+### Strategy Candidate and Distribution Lifecycle
+
+1. The run coordinator writes the local trace and non-secret run manifest. The optimizer consumes only explicitly selected local evidence; it does not upload traces or receive evaluator truth or held-out answers.
+2. Candidate generation produces a declarative guidance package, not executable code. The package has an immutable content digest, version, provider/model scope, task taxonomy, harness/tool-schema compatibility, provenance, declared license, and optional user-approved aggregate evaluation evidence.
+3. A separate evaluator runs baseline and candidate configurations through the same coordinator on clean, matched workspaces. Keep task success, elapsed time, and provider-reported token counts (or `unknown`) separate. After baseline runs and before candidate evaluation, declare a primary metric and non-regression guardrails for the others; a failed or incomplete gate keeps the package inactive.
+4. A small server stores, publishes, and fetches packages only. It does not receive raw traces, repository content, credentials, or model weights, and it never executes packages.
+5. The client verifies package digest and signature under an explicit trust policy, schema, provenance/license, and exact model/provider/task/harness compatibility. Fetching is not activation. After local evaluation and explicit user opt-in, pin the package digest and retain an immediate disable/rollback path.
+
+The three supplied sources inform parts of this lifecycle but do not define a shared package protocol:
+
+| Source | Source-backed mechanism | Project implication |
+|---|---|---|
+| [Harness²](https://github.com/google-research/harness2) and its [paper](https://arxiv.org/abs/2610.14224) | Two-level recursion; task-level Propose–Probe–Compose with contrastive probes and no ground-truth feedback; harness-level recursion carries experience forward. The code models editable harness files as `Tree = dict[str, str]`, uses `SurfaceSpec` for allowed paths/validators, and `BenchmarkAdapter` for tasks, execution, trajectories, deliverables, validation, and scoring. | Reuse the ideas of a bounded editable surface and explicit validators. Do not copy recursive search into the MVP without evidence. Its reported results apply to its named benchmarks/configurations only. |
+| [AutoSaddler](https://github.com/microsoft/AutoSaddler) | The [V1 paper](https://arxiv.org/abs/2608.23041) describes failure-trace diagnosis, structured patches, matched before/after training-batch evaluation, then development-set candidate selection. The current [V2 repository architecture](https://github.com/microsoft/AutoSaddler/blob/main/docs/v2-architecture.md) is distinct: content-addressed immutable candidates; typed `Candidate`, `Case`, `Observation`, `Evaluation`, and `ArtifactRef` records; split-aware evaluation; append-only events. | Prefer immutable candidate identity, matched evaluation, explicit data splits, and auditable event records. Do not conflate the V1 paper's experiments with the V2 repository design. |
+| Hugging Face [Harness Adapters](https://huggingface.co/blog/harness-hub/harness-adapters) | LoRA weight adapters trained with GRPO/AsyncGRPO and task verifiers; `safeagents` checks tool calls during training. The [at-scale article](https://huggingface.co/blog/harness-adapters-at-scale) cautions that cross-harness scores are not directly comparable. The user-supplied singular URL returns 404; the current article path is plural. | Treat this as a contrast, not a design to adopt: weight adaptation is outside scope. No reported result establishes this project's performance. |
+
+**Minimal recommendation:** keep the Rust harness and optimizer in one local Cargo package with small `strategy`, `optimizer`, `benchmark`, and `catalog` modules around the existing run coordinator. Defer recursive search, a general plugin system, automated community activation, and an evolution graph. A signature establishes origin under a trust policy, not safety or quality; tool permissions remain enforced outside model guidance.
+
 ### Security and Data-Flow Boundaries
 
 | Data / action | Allowed path | Must not cross |
@@ -145,20 +174,20 @@ Record both `run_id` and a hash of task, source revision, model/agent version, p
 | OAuth authorization code | Browser → short-lived callback handler bound to the initiated flow/state/PKCE verifier. | General model prompt, trace payload, or other local listener. |
 | Workspace source and generated code | User-selected task/workspace → explicit provider request/tool operation → that run's workspace. | Unrequested sibling projects, home/config directories, or benchmark tasks. A path check alone is not a process sandbox. |
 | Model/tool output | Provider/ACP adapter → coordinator → policy-checked tool gateway and UI. | Direct execution from untrusted text; shell interpolation; terminal control sequences rendered unsanitized. |
-| Trace | Redacted local sink, default metadata/minimal tool summaries. | Credentials or unsolicited remote export. Full prompt/code capture requires explicit opt-in and retention controls. |
+| Trace | Local trace sink; full traces stay on device by default, with credential values excluded. | Credentials, raw trace upload, or implicit inclusion of trace/source content in published packages. |
 | Child process | Explicit executable + argument list + cwd + environment policy + timeout/cancel supervisor. | Inherited secrets and unbounded lifetime/output. Tokio's child handle does not kill a process by default when dropped; use explicit cancellation and wait/reap. |
 
 ACP's current security guidance treats agent-authored paths, commands, tool output, and URIs as untrusted; it warns that ACP itself does not sandbox the agent. A permission prompt informs and authorizes user-visible actions but cannot constrain an agent that ignores the protocol. Sanitize terminal control sequences and reveal bidirectional/zero-width characters in commands and paths; render agent-authored Markdown as untrusted content, and do not fetch links or execute active content without user action. Show the full command/path at approvals. Explicit session close and process-tree cleanup are separate responsibilities because an agent may continue work after a connection ends. [ACP Security](https://agentclientprotocol.com/protocol/v2/security), [ACP Session Setup](https://agentclientprotocol.com/protocol/v2/session-setup), [ACP Tool Calls](https://agentclientprotocol.com/protocol/v2/tool-calls)
 
 ## Suggested Build Order
 
-1. **Set the boundary and contracts.** Decide whether “isolated workspace” means safe separation from the active checkout or hostile-code containment. Define `RunSpec`, typed event envelope, backend identity/capabilities, permission request, usage fields (including “unknown”), trace version, and manifest. Do not model a learning algorithm yet.
+1. **Lock the confirmed workspace boundary and contracts.** A disposable worktree protects the active checkout; it is not hostile-code containment. Define `RunSpec`, typed event envelope, backend identity/capabilities, permission request, usage fields (including “unknown”), trace version, and manifest. Do not model a learning algorithm yet.
 2. **Build a fake-backed vertical slice.** Implement TUI command/event flow, run lifecycle, cancel/timeout, local workspace creation/cleanup, a minimal tool registry, approval prompt, and sanitized trace output using deterministic fake model events. This tests the safety and event boundaries without a live provider.
 3. **Add one direct API path and its required auth.** Choose one provider only after the user confirms target/provider access. The direct path proves that the harness owns the tool loop and can snapshot guidance. Keep provider-specific parsing in that adapter; route all tool calls through the common gateway. Introduce the native OAuth/secret-store path with this provider if its supported auth flow requires it; do not invent a provider-neutral OAuth behavior.
-4. **Measure a non-adaptive baseline early.** Freeze a task/config/model identity and record pass outcome, elapsed time, and provider-reported usage where available. Mark estimated token counts as estimates; keep unavailable fields unknown. Make a fresh workspace and unique manifest for every baseline/candidate attempt.
+4. **Measure a non-adaptive baseline early.** Freeze a task/config/model identity and record pass outcome, elapsed time, and provider-reported usage where available. Mark estimated token counts as estimates; keep unavailable fields unknown. Make a fresh workspace and unique manifest for every baseline/candidate attempt. Declare the primary metric and non-regression guardrails only after baseline measurement and before candidate evaluation.
 5. **Add stable ACP v1 support.** Use the official Rust SDK if its current API and license fit. Implement process lifecycle, capability negotiation, session events, auth methods, permissions, and cancellation separately from the direct-API loop. Keep a compatibility test against at least one selected ACP agent; exact agent coverage is still undecided.
 6. **Complete benchmark isolation and reporting.** Add task loading, deterministic starting revisions, reset/cleanup, evaluator integration, bounded concurrency, and comparisons. If untrusted task code must be contained, make an enforced sandbox backend a prerequisite rather than calling a worktree a sandbox.
-7. **Only then implement paper-derived learning.** After the user supplies and reviews papers, choose the learning method, required trace detail, strategy persistence, and evaluation protocol. Keep the baseline path and recorded profile/version so the effect can be isolated.
+7. **Only after a reliable baseline implement the smallest evidence-informed optimizer.** Harness² and AutoSaddler inform bounded candidates, provenance, and matched evaluation; the Hugging Face LoRA path is out of scope. Select a strategy-generation method only when the project's task set and evaluation gates can test it. Keep the baseline path and recorded profile/version so the effect can be isolated.
 8. **Run platform hardening on Windows, macOS, and Linux.** Validate terminal restoration, OAuth callbacks, secure storage availability, process-tree cancellation, path handling, and workspace cleanup on each target. Tokio has Unix process-group support; Windows exposes Job Objects as a process-group management mechanism, so do not assume one portable child-kill call cleans up descendants. [Tokio Command](https://docs.rs/tokio/latest/tokio/process/struct.Command.html), [Microsoft Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)
 
 If the threat model includes malicious or prompt-injected code that must not access files or network outside the run, move sandbox selection and cross-platform proof ahead of automated execution; ordinary process cwd, workspace-root metadata, and approval UI are insufficient containment.
@@ -200,13 +229,13 @@ This is a local single-developer tool, so scale by workload rather than user cou
 
 **Do this instead:** Route direct tool calls through one coordinator-owned policy gateway. Use UI only to display/collect a decision; persist the exact approved operation and scope.
 
-### Logging everything for future learning
+### Publishing raw traces or credentials for future learning
 
-**What people do:** Persist full prompts, repository text, tool args/results, paths, and API responses by default “in case the learner needs them.”
+**What people do:** Upload local traces, repository text, tool arguments/results, paths, or credentials to the strategy server “in case the optimizer needs them.”
 
-**Why it is wrong:** Traces can contain secrets, proprietary source, and personal paths, and there is no paper-backed reason yet to collect all content.
+**Why it is wrong:** Traces can contain secrets, proprietary source, and personal paths; distribution does not require transferring them.
 
-**Do this instead:** Record minimal event type/order, timing, provider usage, tool category/outcome, and versioned guidance metadata by default; make full-content traces explicit, local, redacted, and deletable.
+**Do this instead:** Keep full run traces local by default, exclude credential values before persistence, and publish only separately reviewed, minimal strategy packages with provenance and licensing metadata.
 
 ### Building adaptation before a reliable baseline
 
@@ -214,7 +243,7 @@ This is a local single-developer tool, so scale by workload rather than user cou
 
 **Why it is wrong:** The harness cannot separate a strategy effect from provider/model/task/environment differences.
 
-**Do this instead:** Ship the same-runner baseline and benchmark manifest first; add learning only after paper review defines the needed evidence and evaluation.
+**Do this instead:** Ship the same-runner baseline and benchmark manifest first; then choose the smallest source-informed candidate-generation method that can pass the project's own evaluation.
 
 ## Integration Points
 
@@ -246,13 +275,16 @@ This is a local single-developer tool, so scale by workload rather than user cou
 
 - **Provider and ACP coverage:** exact direct API providers, compatible ACP agents, model identity/version behavior, and which agent exposes harness-controllable runtime guidance.
 - **Authentication semantics:** which provider OAuth flow(s) are required, scopes/callback support, token refresh behavior, and whether OAuth is required for ACP agents or only direct APIs.
-- **Isolation threat model:** whether V1 needs separation from the user's active checkout only or must defend against malicious code/prompt injection; allowed network, filesystem, CPU/memory, and process capabilities; supported container/runtime availability on Windows/macOS/Linux.
+- **Isolation extension:** V1 promises checkout protection, not hostile-code containment. Any later OS sandbox requires a separate threat model, allowed network/filesystem/process capabilities, and supported runtime review on Windows/macOS/Linux.
 - **Benchmark contract:** dataset and task licenses, baseline identity, evaluator/test trust, repeated-run policy, task count, warm-cache rules, and token accounting when providers do not report comparable usage.
-- **Learning design:** user papers, whether strategies are model/provider-specific, what trace fields are methodologically necessary, and how to avoid leakage between training/evaluation tasks. No algorithm is recommended here.
+- **Learning design:** exact candidate-generation method, which local trace fields it needs, how to avoid leakage between candidate generation and evaluation, and how strategies generalize across exact model/provider identities. The reviewed sources inform the design but do not select a project method.
 - **Trace policy:** local storage location, retention and deletion controls, default content capture level, and whether users may export traces.
 
 ## Sources
 
+- [Google Research Harness² repository](https://github.com/google-research/harness2), [Harness² paper](https://arxiv.org/abs/2610.14224), and [core spec/tree/context modules](https://github.com/google-research/harness2/tree/main/harness2/core) — bounded editable harness surfaces, recursive propose/probe/compose, and benchmark adapter contracts.
+- [Microsoft AutoSaddler repository](https://github.com/microsoft/AutoSaddler), [V1 paper](https://arxiv.org/abs/2608.23041), and [V2 architecture](https://github.com/microsoft/AutoSaddler/blob/main/docs/v2-architecture.md) — distinguish paper experiments from the current immutable-candidate/evaluation design.
+- Hugging Face [Harness Adapters](https://huggingface.co/blog/harness-hub/harness-adapters) and [at scale](https://huggingface.co/blog/harness-adapters-at-scale) — LoRA weight-adapter contrast; singular user-supplied URL returns 404.
 - [ACP Overview (v2)](https://agentclientprotocol.com/protocol/v2/overview) — client/agent roles, session messages, permission and cancellation model.
 - [ACP Transports](https://agentclientprotocol.com/protocol/v2/transports) — stdio subprocess and JSON-RPC framing.
 - [ACP Session Setup](https://agentclientprotocol.com/protocol/v2/session-setup) — workspace roots, cwd, capability use, and explicit note that roots constrain shell commands only when a sandbox enforces them.
@@ -271,5 +303,5 @@ This is a local single-developer tool, so scale by workload rather than user cou
 - [The Rust Book: Cargo Workspaces](https://doc.rust-lang.org/book/ch14-03-cargo-workspaces.html) — when multi-package organization becomes useful.
 
 ---
-*Architecture research for: Rust local model-agnostic coding-agent harness*
-*Researched: 2026-12-23*
+*Architecture research for: Harness Optimizer MVP*
+*Researched: 2026-12-24*
