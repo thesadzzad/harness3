@@ -41,6 +41,7 @@ Help models complete coding tasks with a higher success rate, fewer tokens, and 
 - The harness and optimizer are Rust-based; prefer an existing customizable Rust UI foundation and libraries over rebuilding them.
 - Claude Code and Codex are capability references. Their useful coding-agent features should be inventoried and phased, not copied wholesale without evidence.
 - The user supplied https://github.com/google-research/harness2, https://github.com/microsoft/AutoSaddler, and https://huggingface.co/blog/harness-hub/harness-adapter as research inputs for the optimizer and reusable strategy architecture.
+- `.swarm/spec.md` is the shared agent coordination brief; this file, REQUIREMENTS.md, and ROADMAP.md remain the GSD project and milestone records.
 - The server distributes model- and task-specific strategy packages, not model weights. Compatibility, provenance, package trust, and licensing need to be defined before packages are applied.
 - Related projects should be reviewed for useful designs and compatible Rust dependencies. Reuse code only when its license permits it, and follow YAGNI rather than adding features or abstractions without a current need.
 - The v1 workspace guarantee is protection of the original checkout, not a security sandbox. Task processes may still access host files or the network.
