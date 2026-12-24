@@ -1,177 +1,97 @@
 # Project Research Summary
 
-**Project:** Rust Adaptive Model Harness
-**Domain:** Cross-platform, local Rust TUI harness for individual developers to run coding tasks through ACP agents and direct model APIs, with provider-specific OAuth, isolated workspaces, and measurable harness-level adaptation
-**Researched:** 2026-12-23
-**Confidence:** MEDIUM
+**Project:** Harness Optimizer MVP
+**Domain:** Cross-platform Rust coding-agent harness with a local optimizer and distributable model/task strategy packages
+**Researched:** 2026-12-24
+**Confidence:** MEDIUM (high for cited source descriptions; medium for project recommendations)
 
 ## Executive Summary
 
-This is a local coding-agent harness, not a new general-purpose chatbot or a universal provider abstraction. Established implementations point toward a responsive TUI around a run coordinator, bounded adapter integrations, an explicit tool/workspace policy boundary, and inspectable run records. The central architectural decision is to keep **ACP and direct APIs distinct**: ACP is an agent/session protocol in which the connected agent commonly owns its tool loop; a direct model API returns provider-shaped turns/tool requests and the harness commonly owns execution. **OAuth is an authentication flow, not a third equivalent transport**; its scopes, redirects, refresh rules, and relationship to ACP-agent authentication are provider-specific. Normalize the event envelope and capability reporting, not away these differences. ([ARCHITECTURE.md](ARCHITECTURE.md); [STACK.md](STACK.md))
+Build a local Rust coding-agent harness with a customizable TUI first, a UI-independent run coordinator, bounded ACP and direct-API adapters, a policy-checked tool/workspace boundary, local run traces, and a repeatable benchmark. The product differentiator is an optimizer that produces inspectable, versioned strategy guidance scoped to a model/provider and task, evaluates candidates against a no-guidance baseline, and can share approved packages without shipping model weights, raw traces, repository content, or credentials.
 
-Recommended implementation: one Rust 2024 package (MSRV 1.88 initially), Ratatui/Crossterm, Tokio, the official ACP Rust SDK on stable v1, and separate Reqwest/Serde direct-provider adapters for a deliberately bounded first provider matrix. Use a fake-backed vertical slice to settle run lifecycle, event/capability types, cancellation, workspace and policy boundaries, and metadata-first JSONL traces before adding live integrations. Use a native credential store for secrets; add OAuth plumbing only for a selected, verified provider flow. Keep SQLite, broad frameworks, plugins, and other scope-expanding dependencies deferred. ([STACK.md](STACK.md); [ARCHITECTURE.md](ARCHITECTURE.md))
+Keep ACP and direct model APIs distinct: ACP is an agent/session protocol whose connected agent commonly owns its tool loop; a direct model API returns provider-shaped turns/tool requests and the harness commonly owns execution. OAuth is provider-specific authentication, not a third transport. A disposable Git worktree protects the active checkout but is not OS-enforced host or network containment.
 
-The principal risk is an unsafe or misleading meaning of “isolated”: worktrees separate routine edits from the active checkout, and approval prompts express policy, but neither is an OS sandbox. Define whether V1 promises checkout protection or hostile-code containment before enabling unattended execution; if it promises the latter, select and adversarially verify an enforced backend on every supported OS. Other gating risks are provider incompatibility, credential/trace leakage, and invalid benchmark claims. Instrument a matched no-guidance baseline before learning; report success, tokens, and elapsed time separately and require evidence of improvement in all three. The user’s learning-paper URLs are still pending: retain a versioned, inspectable guidance seam and benchmark now, but leave the learning method explicitly undecided until those papers are reviewed. No model-weight updates are in scope. ([PITFALLS.md](PITFALLS.md); [FEATURES.md](FEATURES.md); [.planning/PROJECT.md](../PROJECT.md))
+For the TUI, research recommends Ratatui 0.30.2 with Crossterm 0.29.0. Codex CLI is a reusable Apache-2.0 Rust/Ratatui application, but is tightly coupled to Codex-specific crates; use it as an implementation and UX reference, not as a neutral base without a focused reuse spike. GUI delivery remains deferred.
+
+The reviewed optimizer sources inform bounded editable surfaces, immutable candidates, matched evaluation, and provenance; they do not establish this project's performance or select its learning algorithm. Keep traces local. Make packages inert data, verify trust/license/compatibility locally, require benchmark evidence and explicit opt-in before activation, and retain rollback. Numeric thresholds, first providers/agents, benchmark tasks, and exact trust policy remain decision gates.
 
 ## Key Findings
 
-### Recommended Stack
+### Stack and reusable foundations
 
-Start with one package and explicit module boundaries, not a multi-crate workspace. The package/version recommendations below are point-in-time research values from 2026-12-23; lock the dependency graph and re-check compatibility/MSRV at implementation time.
+- **Recommended v1 TUI:** Ratatui 0.30.2 + Crossterm 0.29.0 (MIT). Ratatui supplies customizable widgets/layouts; Crossterm supplies cross-platform terminal input and control. Keep run state and execution independent of terminal widgets.
+- **Codex CLI:** a full Rust CLI/TUI and the strongest reusable app baseline researched, under Apache-2.0. Its TUI depends on many Codex-specific workspace crates, so integration and upstream-tracking costs are high for a neutral ACP/multi-provider harness.
+- **Goose:** useful ACP/backend reference, but its oi-kit runtime is alpha and its Rust TUI direction is changing; not the recommended UI shell.
+- **Later GUI:** egui/eframe is the preferred candidate after the TUI validates the shared run/session model. Do not add GUI dependencies to v1.
+- Re-check current versions, MSRV, dependency licenses, and platform behavior when implementation starts. Prefer one Cargo package and only the needed dependencies.
 
-**Core technologies:**
-- **Rust 2024, MSRV 1.88:** meets the cited Ratatui, ACP SDK, and keyring floors; optional rusqlite would raise the floor to 1.89.
-- **Ratatui 0.30.2 + Crossterm 0.29.0:** cross-platform TUI rendering/input; keep render synchronous and application state/event handling in the harness.
-- **Tokio 1.54.1:** async coordination for provider streams, subprocess I/O, cancellation, and timers; enable only required features.
-- **Reqwest 0.13.5 + Serde 1.0.230 / serde_json 1.0.157:** provider-specific direct API requests, streams, payloads, and versioned trace serialization. Avoid a generic abstraction that erases provider tool/usage semantics.
-- **agent-client-protocol 5.10.0:** official ACP SDK, stable v1 baseline. ACP v2 is Preview/draft and the Rust interface is behind an unstable feature; do not make it the V1 compatibility baseline without a specific agent need.
-- **Clap 4.6.10, tracing 0.1.45 / tracing-subscriber 0.3.24, directories 6.0.0, keyring 4.2.0:** CLI/config, redacted diagnostics, OS-specific data directories, and native credential storage. Linux secret-service availability/lock errors need explicit handling.
-- **oauth2 5.0.0, conditional:** add only after provider and flow selection. Its built-in Reqwest adapter targets Reqwest 0.12, so review the adapter boundary before combining it with Reqwest 0.13. OAuth is not a universal transport, nor does direct-provider OAuth necessarily authenticate ACP agents.
-- **Versioned per-run JSONL + manifest:** first source of truth for event sequence, task/model/config/guidance identity, outcomes, timing, and provider-reported usage. Minimize/redact content by default. Add rusqlite only if repeated queries become a measured bottleneck; keep trace files authoritative.
+### Claude Code and Codex capability inventory
 
-### Expected Features
+Official product documentation is evidence that a capability is documented, not evidence that it improves coding outcomes or behaves identically across products and surfaces. The inventory in `FEATURES.md` stages runtime/session handling, tool approvals, project context, extensibility, verification, safety, and background workflows.
 
-**Must have (table stakes):**
-- Select a local repository and coding task; expose a bounded, named set of supported connections and actionable auth/connection status.
-- Responsive streamed TUI with current run/tool state, errors, bounded output, interrupt/cancel, and clear unsupported capabilities.
-- Automatic task execution in a per-run workspace with protection for existing developer changes, a visible risk policy, reviewable diff/export, and configured verification results. Do not claim the workspace or approval prompt contains host access.
-- Cross-platform core workflow (Windows, macOS, Linux), checked against actual OS behavior rather than inferred from a shared interface.
-- Local structured run evidence and resource metrics; token values absent from a provider must remain **unknown**, not fabricated. Keep raw prompts/source/tool content off by default.
+- **MVP-shaped:** streamed local run status, tool activity, cancellation, bounded output, explicit capabilities/approval states, project instructions, reviewable diffs, and configured verification.
+- **Defer:** broad MCP/plugin marketplaces, hooks, automatic memory, multi-agent delegation, scheduling, remote execution, browser/desktop control, and full product-surface parity until a validated coding workflow needs them.
+- Codex local CLI/IDE sandboxing and Claude Code Bash sandboxing have different guarantees. Do not transfer either product's safety claim to this harness; v1 promises worktree checkout protection only.
 
-**Should have (competitive and central to the project):**
-- Versioned, inspectable runtime tool-use guidance independent of model weights.
-- A small paired benchmark using the same coordinator for no-guidance baseline and guided runs, matched on task/model/settings/verification and fresh starting workspace. Report task success, token use, and elapsed time independently, with retries/sample counts/failure categories and artifacts sufficient to inspect comparisons.
-- One **paper-informed, reversible harness-level learning method** evaluated against baseline. This is a V1 requirement in project scope, but method selection is blocked on the user’s paper URLs. Candidate trace-derived guidance must not be automatically promoted without provenance and validation.
-- Capability-aware comparisons across the selected ACP, direct API, and OAuth-backed configurations; do not claim parity where event visibility, cancellation, permissions, or usage differs.
+### Optimizer-source findings
 
-**Defer (v2+ or until validation):**
-- GUI/IDE, browser or desktop control, search/crawling/research, and general automation.
-- Arbitrary MCP/plugin marketplace, multi-agent swarms, hosted/remote execution, and universal provider coverage/fallback.
-- Large repository indexing/RAG, SQLite-first persistence, automatic commits/pushes, and opaque online/model-weight updates. Expand only when evidence justifies the added surface.
+- **Google Harness²** ([paper](https://arxiv.org/abs/2610.14224), [repository](https://github.com/google-research/harness2)): two-level recursion; task-level Propose–Probe–Compose uses contrastive probes without ground-truth feedback, while harness-level recursion carries experience forward. Its code represents editable harness files as `Tree = dict[str, str]`, constrains edits through `SurfaceSpec` allowed paths/validators, and uses `BenchmarkAdapter` for tasks, execution, trajectories, deliverables, validation, and scoring. Reported gains are specific to its benchmarks and setup.
+- **Microsoft AutoSaddler** ([paper V1](https://arxiv.org/abs/2608.23041), [repository/V2 architecture](https://github.com/microsoft/AutoSaddler/blob/main/docs/v2-architecture.md)): keep the V1 paper and current V2 repo distinct. V1 describes diagnosing trace failures, structured patches, matched before/after training-batch evaluation, then dev-data selection. V2 documents content-addressed immutable candidates; typed `Candidate`, `Case`, `Observation`, `Evaluation`, and `ArtifactRef` records; split-aware evaluation; and append-only events.
+- **Hugging Face Harness Adapters:** the user-supplied singular URL `/harness-adapter` returns 404; the working article is plural, [`/harness-adapters`](https://huggingface.co/blog/harness-hub/harness-adapters). It describes LoRA weight adapters trained with GRPO/AsyncGRPO and task verifiers, plus `safeagents` tool-call checks during training. Weight adaptation is outside this project's no-weight-update boundary. Its cross-harness scores are not directly comparable.
 
-### Architecture Approach
+### Minimal architecture recommendation
 
-Use one local process with a TUI shell, a provider-neutral **run coordinator**, edge adapters, one policy/tool gateway, per-run workspace/process management, a versioned local trace sink, and an independent benchmark controller/evaluator. Interactive and benchmark runs must use the same coordinator. Keep the TUI presentation-only and single-writer; send commands and sequenced events across bounded channels. Direct-API tool calls flow through the coordinator-owned tool loop and policy gateway. ACP has its own session initialization, negotiated capabilities, updates, permission responses, cancellation, and process lifecycle; its connected agent may execute tools itself. Route both to a loss-aware run-event envelope and preserve provider-native metadata/unknowns. OAuth credentials go through an auth broker and OS credential store only to the relevant adapter.
+Use the existing local run coordinator and one Cargo package with small `strategy`, `optimizer`, `benchmark`, and `catalog` boundaries. Both interactive and benchmark execution must use the same coordinator. Keep the TUI presentation-only; preserve provider-native events and usage unknowns; apply tool validation/permissions outside model guidance.
 
-**Major components:**
-1. **TUI + app state** — input/actions, streamed run/tool/approval/benchmark display; no network or process I/O in drawing.
-2. **Run coordinator** — shared run lifecycle, budgets, policy, guidance snapshot, cancellation, backend selection, and terminal outcome for interactive and benchmark execution.
-3. **Backend adapters** — separate ACP session adapter and one module per selected direct API provider; expose capabilities and preserve raw/provider-specific details.
-4. **Auth broker + secret store** — provider-specific OAuth/API credential handling; no credentials in command args, ordinary config, logs, or traces.
-5. **Tool gateway + workspace/process supervisor** — validate requests and paths at point of use, apply policy/approval, bound outputs, run/terminate/reap children, and report the actual enforcement level.
-6. **Trace sink + strategy seam** — metadata-first, append-only event data and versioned guidance/provenance; learning logic remains pending paper review.
-7. **Benchmark controller + evaluator** — clean task reset, matched runs, separate grading boundary, reproducible report and per-run artifacts.
+1. Store full run traces locally by default; exclude credential values before persistence. The optimizer consumes only explicitly selected local evidence.
+2. Emit declarative, inert packages with immutable digest/version, provider/model and task scope, harness/tool-schema compatibility, provenance, license, and optional aggregate evaluation evidence. No package code, hooks, permission changes, trace bodies, repository content, or credentials.
+3. Run baseline and candidate through the same coordinator on clean, matched workspaces. Keep task success, elapsed time, and provider-reported token usage (or `unknown`) distinct. Set thresholds after baselines and before candidate evaluation; failed/incomplete candidates stay inactive.
+4. A minimal self-hostable server publishes and fetches packages only, without marketplace or hosted-account features. Fetching is not activation. The client verifies digest/signature under a trust policy, schema, provenance/license, and compatibility; the user opts in after local evaluation; the client pins and can revert the package.
+5. A signature establishes origin/integrity under a trust policy, not safety or quality. Treat downloaded guidance as untrusted input and keep policy enforcement outside the model.
 
-### Critical Pitfalls
+Do not build a generic plugin/evolution platform, recursive search, arbitrary package code execution, online auto-activation, or a public benchmark marketplace for v1.
 
-1. **Calling a worktree/approval flow a sandbox** — state the threat model; use a disposable checkout for rollback, but select/test actual filesystem, network, and process enforcement on each OS if hostile-code containment is required. A sandbox setup failure must not silently fall back to unrestricted execution.
-2. **Flattening ACP into a direct model API** — distinct state machines and tool ownership, explicit version/capability contracts, adapter tests for event order/errors/cancel, and provider-native metadata. ACP permission requests are not enforcement.
-3. **Leaking native-app credentials** — system browser + PKCE for public native OAuth where provider-supported; least scopes; OS credential store; test refresh, revocation, logout, restart, and credential-canary leakage. Do not embed a client secret.
-4. **Recording sensitive traces or promoting unvalidated guidance** — metadata/minimal summaries by default, explicit content opt-in and retention/deletion, redact before persistence, and keep candidate extraction separate from promotion with provenance and regression/held-out evaluation.
-5. **Claiming a benchmark win from incomparable runs** — pin task/source/model/tool/guidance/evaluator/limits/environment, start each arm clean, separate tuning from held-out evaluation, repeat stochastic runs, state pass@N/retry policy, and report success/tokens/time independently. Never turn missing provider usage into exact counts.
+### Critical pitfalls and mitigations
 
-Also test usage accounting per call/attempt to avoid double-counting retries or nested events. Exact usage semantics remain provider-specific. ([PITFALLS.md](PITFALLS.md))
+- **Strategy prompt injection / policy weakening:** treat package text as untrusted; package content cannot change tool permissions, approval rules, credentials, or endpoints. Enforce authorization and argument checks in harness code.
+- **Package supply chain and licensing:** client-side digest/signature verification, explicit publisher trust, immutable identity, provenance, license, strict schema, exact compatibility checks, local opt-in, and pinned rollback. Unknown or invalid metadata fails closed. A valid signature is not a safety verdict.
+- **Trace and source leakage:** do not collect known credential fields; keep full traces local; test synthetic secret canaries across files, logs, crash paths, server requests, and exports. Publish only separately reviewed minimal package content.
+- **Misleading isolation:** worktrees do not restrict host-file/network access. Disclose the boundary; do not claim sandboxing.
+- **Benchmark false positives:** audit tasks/verifiers, use clean matched runs and held-out data when feasible, repeat, pin task/model/harness/config, declare gates in advance, retain failures, and report success/tokens/time separately. External comparisons are contextual unless genuinely matched.
+- **Process cancellation:** terminate/reap process scopes before reporting completion or deleting a worktree; test descendants on each target OS and surface cleanup failures.
 
-## Implications for Roadmap
+## Roadmap Implications
 
-Based on dependencies across the four files, suggested phase structure:
+A dependency-aware MVP roadmap should cover these outcomes without promising unbounded Claude Code/Codex parity:
 
-### Phase 1: Contracts, threat model, and fake-backed vertical slice
-**Rationale:** Adapter, policy, trace, and benchmark work depends on honest boundaries. Resolve whether “isolated” means protection from edits to the active checkout or hostile-code containment, and define the first provider/agent candidates before building abstractions.  
-**Delivers:** Rust/TUI skeleton; RunSpec, loss-aware RunEvent, capabilities, permission/usage (unknown supported), lifecycle/budget/cancel contracts; fake backend; metadata-first versioned trace/manifest; a disposable workspace and policy design. No claim of OS containment and no unattended untrusted-code execution until the safety gate is met.  
-**Addresses:** TUI, run observability, local records, cross-platform foundations.  
-**Avoids:** ACP/API flattening; premature universal abstractions; misleading isolation claims.
+1. **TUI and safe run foundation:** reusable UI decision, UI-neutral contracts, fake-backed start/stream/cancel/review/verify flow, disposable worktree, local trace, and honest safety disclosure.
+2. **Bounded real connections:** selected direct API provider(s) and ACP agent(s) behind distinct adapters; provider-specific OAuth only where supported; expose actual capabilities and usage.
+3. **Repeatable baseline and evaluator:** same coordinator, clean workspaces, task licensing/verifier, repeat policy, reports, and thresholds declared after baseline and before candidate evaluation.
+4. **Local strategy lifecycle:** candidate generation from selected local evidence, inspectable provenance/compatibility, matched benchmark gate, inactive-on-failure, explicit activation, and rollback.
+5. **Package distribution:** minimal publish/fetch server plus client trust, license, compatibility, and no-code-execution gates; no raw trace or credential transfer.
+6. **Cross-platform release hardening:** validate terminal restoration, cancellation/process cleanup, worktrees, selected integrations, and disclosed degraded states on Windows/macOS/Linux.
 
-### Phase 2: Safe direct-API coding slice and selected provider authentication
-**Rationale:** A direct API proves the harness-owned model/tool loop and provides the first end-to-end path for tool guidance, verification, and baseline instrumentation. OAuth belongs here only if the selected provider requires/supports it.  
-**Delivers:** One named direct API adapter; provider-specific stream/usage/error handling; bounded coding tools through the common policy gateway; OAuth PKCE/system-browser flow where applicable and native secret storage; workspace/process lifecycle, diff, configured check result, and an early no-guidance baseline trace. Add a genuine OS sandbox before any hostile-code promise; otherwise label the narrower workspace guarantee.  
-**Uses:** Reqwest/Serde, Tokio, keyring, JSONL/manifest, coordinator and workspace boundaries.  
-**Addresses:** Direct API + OAuth requirements, coding workflow, safe change review, runtime guidance seam.  
-**Avoids:** Credential leakage, stale/ambiguous usage, and treating a worktree or prompt as containment.
+Exact phase boundaries and ordering should follow confirmed requirements and implementation dependencies. Provider names, benchmark choices, numeric thresholds, and trust-policy details remain explicit gates rather than research assumptions. Promotion uses a declared primary metric with non-regression guardrails on the remaining metrics; values are set after baseline runs.
 
-### Phase 3: ACP v1 session integration
-**Rationale:** ACP is a separate protocol and agent-owned execution path, so implementing it as a distinct adapter after the coordinator contracts are exercised reduces the chance of a false common denominator.  
-**Delivers:** Official SDK stable-v1 client/session lifecycle, stdio/process hygiene, capability negotiation, streamed updates, permission flow, cancellation and cleanup against at least one selected ACP agent; UI/trace displays unsupported fields honestly.  
-**Uses:** agent-client-protocol 5.10.0 stable v1; shared run event envelope, auth broker only for ACP-advertised/agent-supported auth.  
-**Addresses:** ACP V1 connection requirement and comparable-but-not-identical run visibility.  
-**Avoids:** Assuming direct-provider OAuth applies to an ACP agent, or assuming ACP roots/permission callbacks sandbox its subprocess.
-
-### Phase 4: Reproducible benchmark and baseline gate
-**Rationale:** Learning claims are uninterpretable without a stable runner, task reset, evaluator, and matched baseline. The benchmark must test the same path a developer uses.  
-**Delivers:** Small licensed/controlled task set and verifier (to be chosen); fresh workspaces per attempt; same coordinator for guidance-off baseline and guided condition; pinned manifests/cache keys; repeated runs and reports for task success, tokens, elapsed time, retries, and failures. Define sample counts, pass@N and meaningful improvement thresholds before reading a “win.” Keep any non-comparable/missing usage visibly unknown.  
-**Addresses:** Paired baseline-versus-guided benchmark and all three project success metrics.  
-**Avoids:** Tuning/evaluation leakage, stale cache reuse, model/scaffold drift, cherry-picked best runs, and invented token values.
-
-### Phase 5: Cross-platform safety and adapter hardening
-**Rationale:** Platform and provider differences affect actual safety and measurement; a shared Rust interface does not establish equivalent behavior.  
-**Delivers:** Windows/macOS/Linux validation for terminal restoration, OAuth callback/storage, paths/symlinks, process-tree cancel/reap, workspace cleanup, stream/error handling, and the selected isolation backend. Adversarially test forbidden filesystem/network access if containment is promised; expose unsupported/degraded states and fail closed where required.  
-**Addresses:** Cross-platform release gate, risky-action policy, reliable cancellation and comparable adapter behavior.  
-**Avoids:** Silent fallback to weaker execution or false parity claims.
-
-### Phase 6: Paper-informed harness-level learning
-**Rationale:** Research-paper review is a genuine method-selection dependency, not a reason to delay instrumentation or baseline work.  
-**Delivers:** After the user supplies URLs and claims are reviewed, the smallest paper-supported Rust method for producing versioned runtime guidance from traces; a candidate/promotion/revert workflow with provenance; held-out and regression evaluation against the frozen baseline. Keep model weights unchanged.  
-**Addresses:** Trace-informed strategy learning and runtime tool-use guidance.  
-**Avoids:** Inventing a method from search snippets, overfitting traces, silent prompt/permission rewrites, or claiming efficacy without controlled results.
-
-### Phase Ordering Rationale
-
-- The event/capability contract and run boundary precede live adapters; the direct API and ACP remain separate behind that contract.
-- A direct API can establish the first harness-owned tool loop and preliminary baseline; full benchmark claims wait until task reset, evaluator, comparisons, and all required adapter behavior are explicit.
-- Trace schema and privacy controls come before learning; benchmark and held-out gates come before strategy promotion.
-- The safety gate is a prerequisite to unattended execution. If V1 requires hostile-code containment, research and implementation of an enforced backend must move before the live autonomous slice.
-- Apply YAGNI: one package, a bounded provider set, no SQLite until query need, no plugin/GUI/broad automation scope.
-
-### Research Flags
-
-Phases likely needing deeper research during planning:
-- **Phase 1/2:** Threat model and enforceable sandbox options across Windows/macOS/Linux; provider matrix, hosted vs local tool behavior, OAuth scopes/redirect/refresh rules, and exact native credential-store behavior.
-- **Phase 3:** Selected ACP agent compatibility, stable-v1 support, authentication methods, cancellation behavior, and current SDK/TCK status. ACP v2 is not a default.
-- **Phase 4:** Dataset/task licensing, evaluator trust, baseline identity, run count, model/version drift, pass@N and thresholds, and comparable token accounting.
-- **Phase 6:** **Mandatory user-paper review** before choosing the learning method, trace fields, and evaluation protocol. Do not invent paper-backed conclusions.
-
-Phases with standard patterns (skip research-phase unless a selected integration creates a new question):
-- **Phase 1 TUI/event-loop and JSONL scaffolding:** Established Ratatui/Tokio/application-owned-state and append-only serialization patterns, once boundaries are decided.
-- **Basic diff display and configured test/check reporting in Phase 2:** Conventional local developer workflow; research only if the chosen verifier/sandbox adds special constraints.
-
-## Confidence Assessment
+## Confidence and Gaps
 
 | Area | Confidence | Notes |
-|------|------------|-------|
-| Stack | MEDIUM | Official project docs and registry metadata support the point-in-time versions and compatibility claims; provider selection, auth flow, sandbox, and dependency graph still need validation. |
-| Features | MEDIUM | Product documentation from several coding agents converges on visible execution, permissions, diffs, verification, and traces; this is a reasoned category baseline, not user research or comparative-performance evidence. |
-| Architecture | MEDIUM | Protocol/API/security documentation supports the boundaries; exact agents/providers, threat model, benchmark and trace/learning needs are unresolved. |
-| Pitfalls | MEDIUM overall; LOW for learning efficacy claims | Primary documentation supports safety, auth, protocol, privacy and evaluation cautions. The papers are absent, so learning-method efficacy and failure claims cannot be verified. |
+|---|---|---|
+| TUI/framework and competitor feature facts | Medium-high | Based on current official project/product docs; version, platform, and surface behavior can change. |
+| Optimizer source descriptions | High for the reviewed artifacts | External source claims are not evidence of this project's performance; HF singular URL is invalid. |
+| Architecture and safety recommendations | Medium | Sound boundaries are supported, but providers, benchmark, trust policy, and deployment constraints remain open. |
+| Strategy-learning efficacy | Unknown | No algorithm selected and no project-specific baseline/evaluation exists. |
 
-**Overall confidence:** MEDIUM. The integration architecture and safety cautions are well-supported as engineering guidance, but no research here demonstrates that the eventual harness improves task success, token use, or elapsed time.
-
-### Gaps to Address
-
-- **User paper URLs and claims:** Obtain and review before specifying any learning method; record unresolved or non-matching claims rather than assuming efficacy.
-- **Provider/auth matrix:** Name initial direct API provider(s), OAuth flow(s), ACP agent(s), model identity/version handling, and adapter capabilities. OAuth is provider-specific auth, not a universal ACP/API path.
-- **Isolation promise:** Decide workspace separation vs hostile-code containment; document allowed filesystem/network/process access and minimum OS/runtime support. Worktrees/approval prompts alone are not sandboxes.
-- **Benchmark contract:** Choose task set/license, verifier, baseline (same harness with guidance disabled is recommended), model revision, run counts, retries, thresholds, and treatment of unavailable token counts. Improvement in each of the three metrics remains an empirical target, not a finding.
-- **Privacy and trace policy:** Decide storage location, default metadata, optional raw-content capture, retention/deletion/export, and any learning-required fields.
-- **Compatibility drift:** Re-check crate versions/MSRVs, ACP v1/v2 maturity, OAuth and provider docs, OS sandbox support, and exact reuse licenses at implementation time.
+Resolve during roadmap/phase planning: first direct provider and ACP agent; benchmark tasks, licenses, evaluator, external comparators, repeats and retry policy; numeric metric gates; server deployment scope; package signing/publisher trust and licensing policy; retention/deletion controls; exact dependency versions/MSRV and platform test matrix.
 
 ## Sources
 
-The summaries below preserve the evidence trail. The detailed research files contain the complete source inventories, version links, and source-specific notes.
+Detailed citations and source notes are in [`STACK.md`](STACK.md), [`FEATURES.md`](FEATURES.md), [`PITFALLS.md`](PITFALLS.md), and [`ARCHITECTURE.md`](ARCHITECTURE.md). Primary optimizer inputs:
 
-### Primary documentation and standards
-- [ACP Rust SDK v5.10.0 release](https://github.com/agentclientprotocol/rust-sdk/releases/tag/v5.10.0), [SDK features](https://agentclientprotocol.github.io/rust-sdk/features.html), and [ACP v2 Preview announcement](https://agentclientprotocol.com/announcements/acp-v2-preview) — protocol baseline and version maturity ([STACK.md](STACK.md), [ARCHITECTURE.md](ARCHITECTURE.md)).
-- [ACP security](https://agentclientprotocol.com/protocol/v2/security), [session setup/workspace-root security](https://agentclientprotocol.com/protocol/v2/session-setup), [authentication](https://agentclientprotocol.com/protocol/v2/authentication), and [testing/TCK](https://agentclientprotocol.com/libraries/testing) — permission, workspace, auth, and conformance caveats ([ARCHITECTURE.md](ARCHITECTURE.md), [PITFALLS.md](PITFALLS.md)).
-- [OpenAI function calling](https://platform.openai.com/docs/guides/function-calling.md) and [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works) — provider-specific direct API tool loops and semantics ([ARCHITECTURE.md](ARCHITECTURE.md), [PITFALLS.md](PITFALLS.md)).
-- [RFC 8252: OAuth 2.0 for Native Apps](https://www.rfc-editor.org/rfc/rfc8252.html) and [RFC 7636: PKCE](https://www.rfc-editor.org/rfc/rfc7636.html) — native OAuth guidance ([STACK.md](STACK.md), [ARCHITECTURE.md](ARCHITECTURE.md), [PITFALLS.md](PITFALLS.md)).
-- [Git worktree docs](https://git-scm.com/docs/git-worktree), [Microsoft Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), and [Linux Landlock](https://docs.kernel.org/userspace-api/landlock.html) — workspace/process boundary caveats and OS-specific enforcement ([STACK.md](STACK.md), [PITFALLS.md](PITFALLS.md)).
-- [OpenTelemetry sensitive-data guidance](https://opentelemetry.io/docs/security/handling-sensitive-data/) and [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html) — data minimization/redaction responsibilities ([STACK.md](STACK.md), [PITFALLS.md](PITFALLS.md)).
-- [Ratatui FAQ](https://ratatui.rs/faq), [Tokio child-process docs](https://docs.rs/tokio/latest/tokio/process/struct.Child.html), [keyring 4.2.0 docs](https://docs.rs/keyring/4.2.0/keyring/), and cited crates.io metadata — UI/runtime/credential-store patterns and point-in-time stack compatibility ([STACK.md](STACK.md)).
-
-### Product and benchmark documentation (pattern evidence, not comparative proof)
-- [Goose ACP/permissions](https://github.com/aaif-goose/goose/blob/main/documentation/docs/guides/managing-tools/goose-permissions.md), [Codex approvals and security](https://developers.openai.com/codex/agent-approvals-security), [Aider lint/test workflow](https://aider.chat/docs/usage/lint-test.html), and [OpenHands architecture/workspaces](https://docs.openhands.dev/openhands/usage/agent-canvas/architecture) — adjacent product patterns and safety distinctions ([FEATURES.md](FEATURES.md)); verify exact-version licenses before reuse.
-- [SWE-bench evaluation harness](https://www.swebench.com/SWE-bench/reference/harness/) and [SWE-rebench limitations](https://swe-rebench.com/about) — task isolation/reporting and benchmark contamination/variance risks; project-authored benchmark guidance, not independent proof of this harness’s performance ([FEATURES.md](FEATURES.md), [PITFALLS.md](PITFALLS.md)).
-- [Project requirements and unresolved decisions](../PROJECT.md) — local source of V1 scope and explicit open choices.
+- [Google Research Harness²](https://github.com/google-research/harness2) and [paper](https://arxiv.org/abs/2610.14224)
+- [Microsoft AutoSaddler](https://github.com/microsoft/AutoSaddler), [V1 paper](https://arxiv.org/abs/2608.23041), and [V2 architecture](https://github.com/microsoft/AutoSaddler/blob/main/docs/v2-architecture.md)
+- Hugging Face [Harness Adapters](https://huggingface.co/blog/harness-hub/harness-adapters); supplied singular URL was checked and returns 404.
 
 ---
-*Research completed: 2026-12-23*
-*Ready for roadmap: yes, with the listed safety, provider, benchmark, and paper-review gates*
+*Research completed: 2026-12-24*
+*Ready for requirements/roadmap scoping: yes; implementation choices listed above remain phase-gated.*

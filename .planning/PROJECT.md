@@ -6,7 +6,7 @@ A Rust-based, cross-platform coding-agent harness for developers, with a customi
 
 ## Core Value
 
-Help models complete coding tasks with a higher success rate, fewer tokens, and less elapsed time by teaching and adapting harness-level tool-use strategies.
+Help models complete coding tasks with harness-level tool-use strategies. Evaluate each strategy against a declared primary metric while guarding against regressions in task success, token use, and elapsed time.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Help models complete coding tasks with a higher success rate, fewer tokens, and 
 - [ ] **V1**: The optimizer produces inspectable, versioned, model- and task-specific strategy packages without changing model weights.
 - [ ] **V1**: A server can publish and distribute compatible strategy packages for reuse; full traces remain local by default and credentials are excluded.
 - [ ] **V1**: A repeatable benchmark measures task success, token use, and elapsed time against a no-guidance baseline and selected external harnesses.
-- [ ] **V1**: Strategy activation is benchmark-gated, with thresholds set after baseline runs and before evaluation.
+- [ ] **V1**: Strategy activation is benchmark-gated; declare a primary metric and non-regression guardrails after baselines and before candidate evaluation.
 - [ ] **V1**: Research on Google harness2, Microsoft AutoSaddler, and the Hugging Face Harness Adapter informs the optimizer architecture.
 - [ ] **V1**: Reuse established libraries and stage parity features from Claude Code and Codex rather than rebuilding or attempting full parity before the MVP is validated.
 
@@ -46,7 +46,9 @@ Help models complete coding tasks with a higher success rate, fewer tokens, and 
 - Related projects should be reviewed for useful designs and compatible Rust dependencies. Reuse code only when its license permits it, and follow YAGNI rather than adding features or abstractions without a current need.
 - The v1 workspace guarantee is protection of the original checkout, not a security sandbox. Task processes may still access host files or the network.
 - Full trace content is stored locally by default and not uploaded; credentials must not be recorded.
-- The benchmark includes a same-harness no-guidance baseline and selected external harness comparisons. Improvement thresholds are set after baseline runs and before strategy evaluation.
+- The benchmark includes a same-harness no-guidance baseline and selected external harness comparisons. A primary metric and non-regression guardrails are declared after baselines and before strategy evaluation.
+- The v1 TUI uses Ratatui 0.30.2 + Crossterm 0.29.0; Codex CLI is a reference, not the default fork.
+- The v1 strategy distribution service is minimal and self-hostable: package publish/fetch only, without marketplace or hosted account features.
 - The initial named providers, exact benchmark dataset, trace retention controls, and numeric improvement thresholds remain to be defined.
 
 ## Constraints
@@ -58,35 +60,35 @@ Help models complete coding tasks with a higher success rate, fewer tokens, and 
 - **Execution safety**: Automatic coding runs use disposable Git worktrees to protect the original checkout. Do not claim host-file or network containment.
 - **Trace privacy**: Keep full run traces local by default and do not upload them; never include credential values.
 - **Reuse and scope**: Follow YAGNI. Reuse compatible, license-permitted code or dependencies when they reduce implementation hassle; do not copy code without confirming permission.
-- **Evaluation**: Compare with a same-harness no-guidance baseline and selected external harnesses. Set numeric thresholds after baseline runs and before evaluating strategies; require improvement in task success, token use, and elapsed time.
+- **Evaluation**: Compare with a same-harness no-guidance baseline and selected external harnesses. After baseline runs, declare a primary metric, numeric threshold, and non-regression guardrails before evaluating strategies.
 - **Shared strategies**: Keep model weights and raw traces off the strategy server; define compatibility, provenance, trust, and licensing boundaries for distributed packages.
 
 ## Key Decisions
 
 | Decision | Rationale | Outcome |
 |----------|-----------|---------|
-| Build the harness in Rust | Rust is a required project constraint and performance is a priority | — Pending |
-| Reuse a customizable Rust UI foundation; start with a TUI and defer GUI delivery | Validate the harness foundation before expanding the interface surface | — Pending |
-| Start with coding tasks for individual developers | Gives the first benchmark and user workflow a concrete focus | — Pending |
-| Support ACP, direct API, and OAuth connections in v1 | The user wants model access through all three paths | — Pending |
-| Learn at the harness level, not by changing model weights | Keeps adaptation in guidance and strategy so it can work across model connections | — Pending |
-| Use a disposable Git worktree to protect the original checkout | Allows automatic coding runs while making clear this is not host/network containment | — Pending |
-| Store full run traces locally by default, without uploading them | Enables trace-informed learning while keeping run data local | — Pending |
-| Compare against a same-harness baseline and selected external harnesses | Measures the learning value internally and provides outside context | — Pending |
-| Activate learned strategies only after benchmark gates pass | Prevents unverified trace-derived guidance from silently becoming active | — Pending |
-| Distribute versioned model/task strategy packages rather than changing model weights | Lets users reuse proven guidance while keeping adaptation at the harness layer | — Pending |
-| Reuse only when YAGNI and licensing permit | Avoid unnecessary reinvention while respecting project licenses | — Pending |
+| Build the harness in Rust | Rust is a required project constraint and performance is a priority | Confirmed |
+| Use a customizable TUI first and defer GUI delivery | Validate the harness foundation before expanding the interface surface | Ratatui 0.30.2 + Crossterm 0.29.0; Codex CLI is a reference, not the default fork |
+| Start with coding tasks for individual developers | Gives the first benchmark and user workflow a concrete focus | Confirmed |
+| Support bounded ACP and direct API connections; OAuth only where selected providers support it | Model access and auth behavior differ by provider/agent | Confirmed; provider and agent names remain phase gates |
+| Learn at the harness level, not by changing model weights | Keeps adaptation in guidance and strategy | Confirmed |
+| Use a disposable Git worktree to protect the original checkout | Allows automatic coding runs without claiming host/network containment | Confirmed |
+| Store full run traces locally by default; never record credentials or upload raw traces | Enables trace-informed learning while keeping run data local | Confirmed |
+| Compare against a same-harness baseline and selected external harnesses | Measures optimizer value internally and provides outside context | Confirmed; benchmark choices remain a phase gate |
+| Activate strategies only after declared benchmark gates pass | Prevents unverified guidance from silently becoming active | Primary metric plus non-regression guardrails; values set after baseline runs |
+| Distribute versioned model/task strategy packages rather than model weights | Lets users reuse measured guidance while keeping adaptation at the harness layer | Minimal self-hostable package service; no marketplace or hosted accounts |
+| Reuse only when YAGNI and licensing permit | Avoid unnecessary reinvention while respecting project licenses | Confirmed |
 
 ## Current Milestone: v1.0 Harness Optimizer MVP
 
 **Goal:** Build a Rust coding-agent harness whose model- and task-specific reusable strategy packages measurably improve coding-task outcomes, with safe execution and no model-weight updates.
 
 **Target features:**
-- Select a reusable, customizable Rust TUI foundation; keep GUI work phase-gated.
-- Research the supplied harness2, AutoSaddler, and Harness Adapter sources plus Claude Code/Codex capabilities.
-- Produce versioned, inspectable strategy packages and evaluate them before activation.
-- Support publishing and fetching compatible packages while keeping raw traces and credentials local.
-- Carry forward coding-run safety, provider/ACP connectivity, and reproducible benchmark goals.
+- Build the customizable Ratatui/Crossterm TUI around a fake-backed, checkout-protecting run workflow; keep GUI work deferred.
+- Integrate a bounded direct API provider and ACP agent as distinct execution paths, with OAuth only where supported.
+- Establish a matched no-guidance benchmark baseline, then evaluate local trace-informed strategy candidates against a declared primary metric and non-regression guardrails.
+- Distribute compatible, provenance- and license-described packages through a minimal self-hostable service while keeping raw traces, repository content, and credentials local.
+- Validate the supported workflow across Windows, macOS, and Linux, and stage Claude Code/Codex capabilities without a parity commitment.
 
 ## Evolution
 
